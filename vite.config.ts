@@ -16,9 +16,11 @@ export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     harness(mode) ? null : VitePWA({
-      // Auto-update keeps the installed PWA in sync: Workbox content-hashes
-      // every asset and swaps the service worker on each deploy.
-      registerType: 'autoUpdate',
+      // "prompt": a new service worker waits instead of taking over at once. Taking over at once (autoUpdate) drops
+      // the old precache while the open page still asks for its own hashed decoder worker and WebAssembly file at
+      // each decode, so the first session after a deploy that changed them could not open a photo (reproduced).
+      // App applies the waiting version, which reloads the page, only when no photo is open and nothing runs.
+      registerType: 'prompt',
       includeAssets: ['favicon.svg'],
       manifest: {
         name: 'rawCinema',

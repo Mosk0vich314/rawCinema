@@ -46,6 +46,16 @@ describe('ImportPanel', () => {
     expect(screen.queryByText(HINT)).not.toBeInTheDocument()
   })
 
+  it('tells the screen while an import runs', async () => {
+    const onBusy = vi.fn()
+    render(<ImportPanel onBusy={onBusy} />)
+    expect(onBusy).toHaveBeenLastCalledWith(false)
+    fireEvent.change(screen.getByLabelText(LABEL), { target: { files: [pack()] } })
+    expect(onBusy).toHaveBeenLastCalledWith(true)
+    expect(await screen.findByText('Profili pellicola: 2')).toBeInTheDocument()
+    expect(onBusy).toHaveBeenLastCalledWith(false)
+  })
+
   it('tells the screen once an import has completed', async () => {
     const onImported = vi.fn()
     render(<ImportPanel onImported={onImported} />)

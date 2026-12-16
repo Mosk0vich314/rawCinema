@@ -6,12 +6,20 @@ import type { ImportReport } from '../data/importFiles'
 
 const LABEL = 'Importa profili, look e profilo fotocamera'
 
-/** onImported: called after each import that completed, so that other parts of the screen reload what is stored. */
-export function ImportPanel({ onImported }: { onImported?: () => void } = {}) {
+/**
+ * onImported: called after each import that completed, so that other parts of the screen reload what is stored.
+ * onBusy: told whether an import runs.
+ */
+export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; onBusy?: (busy: boolean) => void } = {}) {
   const [missingCamera, setMissingCamera] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [report, setReport] = useState<ImportReport | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
+
+  const busy = progress !== null
+  useEffect(() => {
+    onBusy?.(busy)
+  }, [busy, onBusy])
 
   const refreshCamera = () => db.countCameras().then((n) => setMissingCamera(n === 0))
   useEffect(() => {

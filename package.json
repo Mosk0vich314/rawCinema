@@ -12,7 +12,7 @@
     "test": "vitest run",
     "test:gpu": "node --test tests/gpu/*.test.mjs",
     "compare": "node tools/compare/run.mjs",
-    "e2e": "npm run build && node tests/e2e/smoke.mjs"
+    "e2e": "npm run build && node tests/e2e/smoke.mjs && node tests/e2e/update.mjs"
   },
   "dependencies": {
     "fflate": "^0.8.2",

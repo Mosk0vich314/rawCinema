@@ -221,6 +221,14 @@ describe('Workbench', () => {
     expect((canvases[1] as HTMLCanvasElement).isConnected).toBe(true)
   })
 
+  it('tells the screen while it holds a photo, so that a new version does not reload it away', async () => {
+    const onHolding = vi.fn()
+    render(<Workbench onHolding={onHolding} />)
+    expect(onHolding).toHaveBeenLastCalledWith(false)
+    await openPhoto()
+    expect(onHolding).toHaveBeenLastCalledWith(true)
+  })
+
   it('downloads the JPEG when the browser cannot share files', async () => {
     const createObjectURL = vi.fn(() => 'blob:jpeg')
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }))

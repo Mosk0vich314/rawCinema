@@ -88,7 +88,8 @@ function download(file: File): void {
 
 const control: CSSProperties = { display: 'block', width: '100%', minHeight: 44, boxSizing: 'border-box', fontSize: 16 }
 
-export function Workbench({ libraryVersion = 0 }: { libraryVersion?: number }) {
+/** onHolding: told whether a photo is open or an export runs, which a reload into a new version would lose. */
+export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: number; onHolding?: (holding: boolean) => void }) {
   const selectId = useId()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
@@ -119,6 +120,11 @@ export function Workbench({ libraryVersion = 0 }: { libraryVersion?: number }) {
   }, [libraryVersion])
 
   const look = looks.find((l) => l.id === lookId) ?? null
+
+  const holding = photo !== null || busy !== null
+  useEffect(() => {
+    onHolding?.(holding)
+  }, [holding, onHolding])
 
   useEffect(() => {
     let live = true
