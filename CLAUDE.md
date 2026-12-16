@@ -40,6 +40,20 @@ The looks to carry into the app are the user's own Lightroom preset group "RNI C
 
 Photos reach the phone gallery as ARW through Sony's Creators' App; the app only needs to open files from the gallery.
 
+## Decisions (2026-12-16)
+
+- App shape, chosen by the user: "sala di proiezione" (a strip showing the opened photo rendered in every look, each
+  look with a cinephile card) + "banco di sviluppo" (full editor: pick any RNI film profile, all sliders, save new
+  looks) + "fotogramma" (cinema-style export: wide crop, bars, caption).
+- Platform, chosen by the user: installable web app like `../pawfolio` (React, TypeScript, Vite, GitHub Pages), RAW
+  decoding in the browser. Wrapping it as an Android app later stays possible. Revisit only if the spike shows the
+  phone browser is too slow or runs out of memory on an a6700 ARW.
+- Because GitHub Pages is public, RNI profiles and the user's presets are imported on the device by the user and
+  stored there; they are never part of the repository or the site.
+- Fidelity: get as close to Lightroom as practical, but an identical result is not required.
+- Proposed build order (Claude's proposal, not yet confirmed): engine, sala di proiezione, fotogramma, banco.
+- Sample ARW files for the spike live in `samples/` (git-ignored).
+
 ## Agreed order of work
 
 1. Finish the brainstorming (superpowers:brainstorming), starting from the open usage question in `HANDOFF.md`.
