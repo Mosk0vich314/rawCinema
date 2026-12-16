@@ -90,6 +90,12 @@ route proves impossible. The spikes below removed the two doubts that could have
   HSL; 12 a master tone curve; 17 texture; 15 dehaze. None sets exposure, white balance or calibration. Among the 33
   profiles, beyond the table: highlights (10), saturation (8), parametric curve (up to 6), shadows (5), point curves
   (4), HSL and calibration (1-2 each), exposure (1), and sharpening values (16), which the app ignores.
+- The user's Lightroom exports in `samples/` (2026-12-16; four JPEGs, one look each: Blade Runner 2049, Paris
+  Texas, Roma, Il conformista) carry their develop settings in the embedded XMP. Read from them: the base camera
+  profile under every look is "Adobe Standard"; white balance is "As Shot"; all four have the same centred crop
+  (CropLeft 0.055556, CropRight 0.944444, top 0, bottom 1), i.e. the camera is set to 4:3 and Lightroom honours it,
+  giving 5504x4128 where LibRaw's full frame is 6240x4168 (3:2); lenses are a Sigma 18-50mm F2.8 DC DN (lens profile
+  off) and a Sony E 70-350mm (lens profile on, in the Roma export). Base (unedited) exports are still missing.
 - Adobe's own camera profiles for the a6700 are installed on the user's PC with Lightroom, for example
   `C:/Program Files/Adobe/Adobe Lightroom CC/Resources/CameraProfiles/Adobe Standard/Sony ILCE-6700 Adobe Standard.dcp`.
 
@@ -164,6 +170,12 @@ model carries a "modified in app" flag), reporting what it did. Looks created in
    and noise reduction stay at Lightroom's defaults because the comparison runs on a downscaled image; "unedited" means the Adobe Standard profile with all sliders at zero.
    (Proposed measure: mean and 95th percentile CIEDE2000 on a downscaled image.) The number is a guide for
    development, not a pass/fail gate, and no threshold is fixed in advance.
+
+### Camera aspect ratio **[call]**
+
+The user's camera is set to 4:3, while the ARW holds the full 3:2 sensor area. The app applies the aspect ratio
+recorded by the camera as the default framing, as Lightroom does, and the Fotogramma screen can widen it back to
+the full sensor area. "Full resolution" therefore means the full resolution of that framing (5504x4128 at 4:3).
 
 ### Export
 

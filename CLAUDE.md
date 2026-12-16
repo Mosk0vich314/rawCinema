@@ -53,7 +53,10 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 - Renunciation accepted by the user (2026-12-16): no lens corrections (distortion, vignetting, chromatic
   aberration) for now. Photos may look slightly warped or dark-cornered next to Lightroom. Revisit after seeing the
   real effect with the user's lenses; do not treat it as a bug in the meantime.
-- Export must be full resolution (6240x4168).
+- Export must be full resolution. The user's camera is set to 4:3: Lightroom shows 5504x4128, the ARW holds
+  6240x4168. The app follows the camera's aspect ratio by default (Claude's call, see the design).
+- `samples/` also holds the user's Lightroom reference exports (`<photo>-<look>.jpg`); their embedded XMP lists
+  every develop setting used, including crop, base profile and lens profile. Base (unedited) exports still missing.
 - Design: `docs/superpowers/specs/2026-12-16-rawcinema-design.md`.
 - Fidelity: get as close to Lightroom as practical, but an identical result is not required.
 - Proposed build order (Claude's proposal, not yet confirmed): engine, sala di proiezione, fotogramma, banco.
