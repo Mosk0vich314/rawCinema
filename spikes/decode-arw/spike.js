@@ -1,5 +1,5 @@
 // Throwaway spike: time LibRaw (WebAssembly) on a Sony a6700 ARW in the browser.
-import LibRaw from './node_modules/libraw-wasm/dist/index.js';
+import LibRaw from './vendor/libraw-wasm/index.js';
 const logEl = document.getElementById('log');
 const log = (s) => { logEl.textContent += s + '\n'; };
 log('crossOriginIsolated: ' + self.crossOriginIsolated + ', cores: ' + navigator.hardwareConcurrency + ', deviceMemory: ' + navigator.deviceMemory);
