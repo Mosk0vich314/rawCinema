@@ -41,6 +41,20 @@ function syntheticCamera() {
 // its hue is undefined, and float rounding in the matrix picks an arbitrary one on CPU and GPU alike.
 const COLOURS = [[0.3, 0.2, 0.12], [0.12, 0.25, 0.15], [0.15, 0.18, 0.35], [0.3, 0.15, 0.25], [0.35, 0.3, 0.12], [0.12, 0.22, 0.28], [0.05, 0.02, 0.03], [0.4, 0.35, 0.3]]
 
+test("renders with LibRaw's matrix alone when there is no camera profile", { timeout: 120000 }, async () => {
+  // An invented camera-to-sRGB matrix whose rows sum to 1, as LibRaw's rgb_cam does; without the base curve the
+  // output is the sRGB encoding of rgbCam times the camera colour, with no hue/sat map in between.
+  const rgbCam = [1.7, -0.6, -0.1, -0.2, 1.5, -0.3, 0.05, -0.45, 1.4]
+  const pixels = [[0.3, 0.25, 0.2], [0.2, 0.3, 0.25], [0.2, 0.22, 0.35], [0.5, 0.5, 0.5]]
+  await withHarness(async (page) => {
+    const out = await renderPatch(page, { camera: { rgbCam }, baseCurve: false, pixels })
+    pixels.forEach((p, i) => {
+      const linear = [0, 1, 2].map((r) => rgbCam[r * 3] * p[0] + rgbCam[r * 3 + 1] * p[1] + rgbCam[r * 3 + 2] * p[2])
+      near(out[i], linear.map((v) => encodeSrgb(v) * 255), 1, `pixel ${i}`)
+    })
+  })
+})
+
 test('renders synthetic patches through the base pass', { timeout: 120000 }, async () => {
   await withHarness(async (page) => {
     const identity = { camera: 'identity', baseCurve: false }

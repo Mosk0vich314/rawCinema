@@ -20,6 +20,9 @@ test('decodes a Sony ARW at half size, rejects a JPEG and recovers', { skip, tim
     assert.match(image.model, /ILCE-6700/)
     ;[0.5438, 1, 0.3716].forEach((v, i) => assert.ok(Math.abs(image.neutral[i] - v) < 1e-3, `neutral ${image.neutral}`))
     assert.ok(image.mean.every((v) => v > 0 && v < 1), `mean ${image.mean}`)
+    // LibRaw knows a matrix for the camera (the fallback without a camera profile): not the identity, rows summing to 1.
+    assert.ok(image.rgbCam, 'LibRaw gives no camera matrix for the a6700')
+    for (let r = 0; r < 3; r++) assert.ok(Math.abs(image.rgbCam[r * 3] + image.rgbCam[r * 3 + 1] + image.rgbCam[r * 3 + 2] - 1) < 1e-3, `rgbCam ${image.rgbCam}`)
 
     const failure = await page.evaluate(async ([n]) => {
       try {
@@ -35,6 +38,27 @@ test('decodes a Sony ARW at half size, rejects a JPEG and recovers', { skip, tim
     assert.deepEqual([again.width, again.height], [3120, 2084])
   })
 })
+
+test("hands on LibRaw's camera-to-sRGB matrix built from the file's colour matrix", { timeout: 120000 }, async () => {
+  // An invented XYZ-to-camera matrix. LibRaw (dcraw's cam_xyz_coeff) multiplies it by sRGB-to-XYZ (D65), scales each
+  // row to sum to 1 and inverts the result.
+  const colorMatrix = [0.9, -0.2, -0.1, -0.3, 1.1, 0.2, 0, 0.1, 0.6]
+  const xyzRgb = [0.412453, 0.35758, 0.180423, 0.212671, 0.71516, 0.072169, 0.019334, 0.119193, 0.950227]
+  const camRgb = [0, 1, 2].flatMap((r) => [0, 1, 2].map((c) => colorMatrix[r * 3] * xyzRgb[c] + colorMatrix[r * 3 + 1] * xyzRgb[3 + c] + colorMatrix[r * 3 + 2] * xyzRgb[6 + c]))
+  const scaled = camRgb.map((v, i) => v / (camRgb[Math.floor(i / 3) * 3] + camRgb[Math.floor(i / 3) * 3 + 1] + camRgb[Math.floor(i / 3) * 3 + 2]))
+  const expected = invert3(scaled)
+  const dng = syntheticDng({ width: 64, height: 64, black: 512, white: 16383, value: () => 4000, colorMatrix })
+  await withHarness(async (page) => {
+    const image = await page.evaluate(([b]) => window.__harness.decodeSample({ base64: b }, true), [dng.toString('base64')])
+    assert.ok(image.rgbCam, 'no matrix')
+    image.rgbCam.forEach((v, i) => assert.ok(Math.abs(v - expected[i]) < 1e-3, `rgbCam ${image.rgbCam}, expected ${expected}`))
+  })
+})
+
+function invert3([a, b, c, d, e, f, g, h, k]) {
+  const det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g)
+  return [e * k - f * h, c * h - b * k, b * f - c * e, f * g - d * k, a * k - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map((v) => v / det)
+}
 
 test('the decoded data is linear in the sensor values (no gamma curve from LibRaw)', { skip, timeout: 300000 }, async () => {
   await withHarness(async (page) => {

@@ -24,6 +24,8 @@ const MISSING = 'Profilo pellicola mancante: il look è reso senza la sua pellic
 const DECODE = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
 const WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const MODEL = 'Sony ILCE-6700'
+const NO_CAMERA_AT_ALL = `Manca il profilo Adobe per ${MODEL}: i colori di base sono sbagliati finché non importi il profilo della fotocamera.`
+const LIBRAW_MATRIX = `Manca il profilo Adobe per ${MODEL}: i colori di base usano la matrice generica di LibRaw e sono solo approssimati.`
 const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
 
 const image = (): RawImage => ({
@@ -35,6 +37,7 @@ const image = (): RawImage => ({
   model: MODEL,
   lens: '',
   iso: 100,
+  rgbCam: null,
 })
 
 function look(id: string, title: string, year: number | null, profileUuid: string | null = null): Look {
@@ -122,12 +125,21 @@ describe('Workbench', () => {
     render(<Workbench />)
     await openPhoto()
     expect(renderer.setCamera).toHaveBeenLastCalledWith(null)
-    expect(screen.getByText(`Manca il profilo Adobe per ${MODEL}: i colori di base sono approssimati.`)).toBeInTheDocument()
+    expect(screen.getByText(NO_CAMERA_AT_ALL)).toBeInTheDocument()
 
     await db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes: buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard' })) })
     await openPhoto('DSC02047.ARW')
     expect(renderer.setCamera).toHaveBeenLastCalledWith(expect.objectContaining({ cameraToProPhoto: expect.any(Array) }))
     expect(screen.queryByText(/Manca il profilo Adobe/)).not.toBeInTheDocument()
+  })
+
+  it("falls back to LibRaw's matrix for the camera when no camera profile is stored, and says the colours are approximate", async () => {
+    const rgbCam = [1.7, -0.6, -0.1, -0.2, 1.5, -0.3, 0.05, -0.45, 1.4]
+    vi.mocked(decodeRaw).mockImplementation(async () => ({ ...image(), rgbCam }))
+    render(<Workbench />)
+    await openPhoto()
+    expect(renderer.setCamera).toHaveBeenLastCalledWith(expect.objectContaining({ cameraToProPhoto: expect.any(Array), hueSat: new Float32Array(0) }))
+    expect(screen.getByText(LIBRAW_MATRIX)).toBeInTheDocument()
   })
 
   it('says plainly when the look\'s film profile is missing', async () => {

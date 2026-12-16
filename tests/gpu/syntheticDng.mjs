@@ -8,7 +8,7 @@ const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 10: 8 }
  * width x height mosaic (both even), value(row, col) the 16-bit sensor value of each site; RGGB: red at even row and
  * even column, blue at odd row and odd column. black and white are the DNG BlackLevel and WhiteLevel.
  */
-export function syntheticDng({ width, height, black, white, value }) {
+export function syntheticDng({ width, height, black, white, value, colorMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1] }) {
   const pixels = new Uint16Array(width * height)
   for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) pixels[row * width + col] = value(row, col)
   const ascii = (s) => [...Buffer.from(s + '\0', 'latin1')]
@@ -34,7 +34,7 @@ export function syntheticDng({ width, height, black, white, value }) {
     [50708, TYPE.ASCII, ascii('Synthetic Test Mosaic')],
     [50714, TYPE.LONG, [black]], // BlackLevel
     [50717, TYPE.LONG, [white]], // WhiteLevel
-    [50721, TYPE.SRATIONAL, rational([1, 0, 0, 0, 1, 0, 0, 0, 1])], // ColorMatrix1
+    [50721, TYPE.SRATIONAL, rational(colorMatrix)], // ColorMatrix1 (XYZ to camera)
     [50728, TYPE.RATIONAL, rational([1, 1, 1])], // AsShotNeutral
     [50778, TYPE.SHORT, [21]], // CalibrationIlluminant1: D65
   ].sort((a, b) => a[0] - b[0])

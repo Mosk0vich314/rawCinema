@@ -15,6 +15,7 @@ import { decodeRaw, type RawImage } from '../engine/decode/decoder'
 import { exportJpeg } from '../engine/export/exportJpeg'
 import { exportFileName } from '../engine/export/tiles'
 import { createRenderer, type Renderer } from '../engine/gl/renderer'
+import { libRawCameraTransform } from '../engine/gl/libRawCamera'
 
 const MISSING_PROFILE = 'Profilo pellicola mancante: il look è reso senza la sua pellicola.'
 const UNSUPPORTED_TABLE = 'La tabella colori del profilo pellicola non è supportata: il look è reso senza la tabella.'
@@ -54,14 +55,21 @@ async function recipeFor(look: Look | null): Promise<LookRecipe> {
   }
 }
 
-/** The camera profile stored for the photo's camera, turned into the transform for its white balance. */
+/**
+ * The camera profile stored for the photo's camera, turned into the transform for its white balance. Without one,
+ * LibRaw's own matrix for the camera when it has one (approximate colours), otherwise none (wrong colours).
+ */
 async function cameraFor(image: RawImage): Promise<Pick<Photo, 'camera' | 'cameraNote'>> {
+  const fallback = (why: string): Pick<Photo, 'camera' | 'cameraNote'> =>
+    image.rgbCam
+      ? { camera: libRawCameraTransform(image.rgbCam), cameraNote: `${why}: i colori di base usano la matrice generica di LibRaw e sono solo approssimati.` }
+      : { camera: null, cameraNote: `${why}: i colori di base sono sbagliati finché non importi il profilo della fotocamera.` }
   const stored = await db.getCamera(image.model)
-  if (!stored) return { camera: null, cameraNote: `Manca il profilo Adobe per ${image.model}: i colori di base sono approssimati.` }
+  if (!stored) return fallback(`Manca il profilo Adobe per ${image.model}`)
   try {
     return { camera: cameraTransform(parseDcp(stored.bytes), image.neutral), cameraNote: null }
   } catch {
-    return { camera: null, cameraNote: `Il profilo Adobe per ${image.model} è illeggibile: i colori di base sono approssimati.` }
+    return fallback(`Il profilo Adobe per ${image.model} è illeggibile`)
   }
 }
 

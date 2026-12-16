@@ -1,4 +1,4 @@
-import { decodeRaw } from './decoder'
+import { decodeRaw, rgbCamOf } from './decoder'
 
 const opened: Record<string, unknown>[] = []
 
@@ -37,5 +37,17 @@ describe('decodeRaw', () => {
     // Below 0.00001 LibRaw keeps the camera's white level; its default 0.75 would replace it by the frame's brightest
     // value when that lies above 75 % of it.
     expect(opened[0].adjustMaximumThr).toBe(0)
+  })
+})
+
+describe('rgbCamOf', () => {
+  it("takes the 3x3 part of LibRaw's 3x4 rgb_cam, row-major", () => {
+    expect(rgbCamOf([[1.5, -0.4, -0.1, 0], [-0.2, 1.4, -0.2, 0], [0, -0.5, 1.5, 0]])).toEqual([1.5, -0.4, -0.1, -0.2, 1.4, -0.2, 0, -0.5, 1.5])
+  })
+
+  it('gives null when LibRaw knows no matrix (identity), or the matrix is missing or not finite', () => {
+    expect(rgbCamOf([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]])).toBeNull()
+    expect(rgbCamOf(undefined)).toBeNull()
+    expect(rgbCamOf([[1, 0, Number.NaN, 0], [0, 1, 0, 0], [0, 0, 1, 0]])).toBeNull()
   })
 })

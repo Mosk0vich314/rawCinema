@@ -15,6 +15,7 @@ import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
 import { EXPORT_TILE, exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
+import { libRawCameraTransform } from '../engine/gl/libRawCamera'
 import * as tuning from '../engine/tuning'
 import { EXPOSURE_STOPS_PER_UNIT } from '../engine/tuning'
 
@@ -24,6 +25,7 @@ export interface DecodeSummary {
   crop: { left: number; top: number; width: number; height: number }
   neutral: [number, number, number]
   model: string
+  rgbCam: number[] | null
   /** Mean of each channel over the whole image, 0 to 1. */
   mean: [number, number, number]
 }
@@ -60,8 +62,11 @@ export interface TableSpec {
 }
 
 export interface PatchSpec {
-  /** 'identity': no camera profile; a synthetic profile; otherwise the profile served at /camera-profile.dcp. */
-  camera?: 'identity' | SyntheticCamera
+  /**
+   * 'identity': no camera profile; a synthetic profile; rgbCam: LibRaw's matrix alone (the fallback without a
+   * profile); otherwise the profile served at /camera-profile.dcp.
+   */
+  camera?: 'identity' | SyntheticCamera | { rgbCam: number[] }
   /** Shorthand for one more layer holding only this exposure. */
   exposure?: number
   /** Default true. */
@@ -186,10 +191,11 @@ function loadDcp(): Promise<DcpProfile> {
 }
 
 async function cameraFor(
-  kind: 'identity' | SyntheticCamera | undefined,
+  kind: 'identity' | SyntheticCamera | { rgbCam: number[] } | undefined,
   neutral: [number, number, number],
 ): Promise<CameraTransform | null> {
   if (kind === 'identity') return null
+  if (kind && 'rgbCam' in kind) return libRawCameraTransform(kind.rgbCam)
   if (kind) {
     return {
       ...kind,
@@ -697,11 +703,10 @@ const harness = {
     }
   },
 
-  /** Decodes /samples/<name>, which the test server serves from samplesDir. */
-  async decodeSample(name: string, half: boolean): Promise<DecodeSummary> {
-    const response = await fetch(`/samples/${encodeURIComponent(name)}`)
-    if (!response.ok) throw new Error(`sample ${name}: HTTP ${response.status}`)
-    const image = await decodeRaw(await response.arrayBuffer(), { half })
+  /** Decodes /samples/<name>, which the test server serves from samplesDir, or a whole file given as base64. */
+  async decodeSample(source: string | { base64: string }, half: boolean): Promise<DecodeSummary> {
+    const bytes = typeof source === 'string' ? await (await fetchSample(source)).arrayBuffer() : (fromBase64(source.base64).buffer as ArrayBuffer)
+    const image = await decodeRaw(bytes, { half })
     const sum = [0, 0, 0]
     const { data } = image
     for (let i = 0; i < data.length; i += 3) {
@@ -716,6 +721,7 @@ const harness = {
       crop: image.crop,
       neutral: image.neutral,
       model: image.model,
+      rgbCam: image.rgbCam,
       mean: [sum[0] / pixels / 65535, sum[1] / pixels / 65535, sum[2] / pixels / 65535],
     }
   },

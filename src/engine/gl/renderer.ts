@@ -77,7 +77,7 @@ export interface Renderer {
    * after a context loss the image then cannot come back and render() throws ContextLost.
    */
   setImage(img: SourceImage, options?: { keepData?: boolean }): void
-  /** null: identity matrix and no hue/saturation map (approximate colours). */
+  /** null: identity matrix and no hue/saturation map (wrong colours). An empty hueSat: the matrix alone. */
   setCamera(t: CameraTransform | null): void
   setRecipe(r: RenderRecipe): void
   /** Renders the view (the whole image at its own size by default) and shows it on the canvas. */
@@ -334,7 +334,8 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     if (!resources) return
     gl!.deleteTexture(resources.hueSat)
     gl!.deleteTexture(resources.look)
-    resources.hueSat = camera ? uploadTable(camera.hueSatDims, camera.hueSat) : null
+    // A transform without a hue/sat map (LibRaw's matrix) has an empty table.
+    resources.hueSat = camera && camera.hueSat.length > 0 ? uploadTable(camera.hueSatDims, camera.hueSat) : null
     resources.look = camera?.lookTableDims && camera.lookTable ? uploadTable(camera.lookTableDims, camera.lookTable) : null
   }
 

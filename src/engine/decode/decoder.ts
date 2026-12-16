@@ -18,6 +18,12 @@ export interface RawImage {
   model: string
   lens: string
   iso: number
+  /**
+   * LibRaw's camera-to-sRGB matrix (rgb_cam, built from its own colour matrix for the model), 9 numbers row-major:
+   * white-balanced camera RGB to linear sRGB (D65), each row summing to 1. null when LibRaw has none for the camera
+   * (it then keeps the identity).
+   */
+  rgbCam: number[] | null
 }
 
 export class DecodeError extends Error {
@@ -63,6 +69,15 @@ export async function decodeRaw(bytes: ArrayBuffer, opts: { half: boolean }): Pr
   }
 }
 
+/** The 3x3 part of LibRaw's 3x4 rgb_cam, or null when it is missing, not finite or the identity (no matrix known). */
+export function rgbCamOf(rgbCam: number[][] | undefined): number[] | null {
+  if (!rgbCam || rgbCam.length < 3) return null
+  const m = rgbCam.slice(0, 3).flatMap((row) => row.slice(0, 3))
+  if (m.length !== 9 || !m.every(Number.isFinite)) return null
+  const identity = m.every((v, i) => Math.abs(v - (i % 4 === 0 ? 1 : 0)) < 1e-6)
+  return identity ? null : m
+}
+
 async function decode(raw: LibRaw, bytes: ArrayBuffer, half: boolean): Promise<RawImage> {
   await raw.open(new Uint8Array(bytes), { ...SETTINGS, halfSize: half })
   const meta = await raw.metadata(true)
@@ -92,5 +107,6 @@ async function decode(raw: LibRaw, bytes: ArrayBuffer, half: boolean): Promise<R
     model: `${meta.camera_make} ${meta.camera_model}`.trim(),
     lens: meta.lens?.Lens || meta.lens?.makernotes?.Lens || '',
     iso: meta.iso_speed,
+    rgbCam: rgbCamOf(meta.color_data?.rgb_cam),
   }
 }
