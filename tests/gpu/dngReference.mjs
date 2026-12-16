@@ -1,5 +1,6 @@
-// CPU reference of the base and output passes for the GPU tests, written from Adobe DNG SDK 1.7.1
-// (RefBaselineHueSatMap, DNG_RGBtoHSV, DNG_HSVtoRGB, RefBaselineRGBTone, dng_render_task::ProcessArea).
+// CPU reference of the base, output and RGB table passes for the GPU tests, written from Adobe DNG SDK 1.7.1
+// (RefBaselineHueSatMap, DNG_RGBtoHSV, DNG_HSVtoRGB, RefBaselineRGBTone, dng_render_task::ProcessArea,
+// RefRGBtoRGBTable3D).
 
 const clamp01 = (v) => Math.min(1, Math.max(0, v))
 const apply = (m, v) => [0, 1, 2].map((r) => m[r * 3] * v[0] + m[r * 3 + 1] * v[1] + m[r * 3 + 2] * v[2])
@@ -79,4 +80,98 @@ export function referencePatch(pixel, camera, exposure, { proPhotoToSrgb, exposu
   c = c.map((v) => clamp01(v * gain))
   if (camera.lookTable) c = hueSatMap(c, camera.lookTableDims, camera.lookTable)
   return apply(proPhotoToSrgb, c).map((v) => Math.round(encodeSrgb(clamp01(v)) * 255))
+}
+
+
+// RGB tables (dng_rgb_to_rgb_table_data and RefRGBtoRGBTable3D in dng_big_table.cpp and dng_reference.cpp), for a
+// pipeline without overrange support: the input is clipped to 0..1 in the table's primaries; with gamut extension the
+// clipped-off excess is added back after the table.
+
+/** RGB to XYZ D50 of the colour spaces the tables name (dng_color_space.cpp), before scaling the white to D50. */
+const TO_PCS = {
+  proPhoto: [0.7977, 0.1352, 0.0313, 0.288, 0.7119, 0.0001, 0, 0, 0.8249],
+  sRGB: [0.4361, 0.3851, 0.1431, 0.2225, 0.7169, 0.0606, 0.0139, 0.0971, 0.7141],
+  adobe: [0.6097, 0.2053, 0.1492, 0.3111, 0.6257, 0.0632, 0.0195, 0.0609, 0.7446],
+  p3: [0.5151, 0.292, 0.1571, 0.2412, 0.6922, 0.0666, -0.001, 0.0419, 0.7843],
+  rec2020: [0.6735, 0.1657, 0.1251, 0.2791, 0.6753, 0.0456, -0.0019, 0.03, 0.7971],
+}
+/** Table primaries codes 0..4 (dng_rgb_table::primaries_enum); ProPhoto needs no matrix. */
+const PRIMARIES = ['sRGB', 'adobe', 'proPhoto', 'p3', 'rec2020']
+
+const D50 = [0.3457 / 0.3585, 1, (1 - 0.3457 - 0.3585) / 0.3585]
+const toD50 = (m) => m.map((v, i) => (v * D50[Math.floor(i / 3)]) / (m[Math.floor(i / 3) * 3] + m[Math.floor(i / 3) * 3 + 1] + m[Math.floor(i / 3) * 3 + 2]))
+const multiply = (a, b) => Array.from({ length: 9 }, (_, i) => [0, 1, 2].reduce((s, k) => s + a[Math.floor(i / 3) * 3 + k] * b[k * 3 + (i % 3)], 0))
+function invert(m) {
+  const [a, b, c, d, e, f, g, h, k] = m
+  const det = a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g)
+  return [e * k - f * h, c * h - b * k, b * f - c * e, f * g - d * k, a * k - c * g, c * d - a * f, d * h - e * g, b * g - a * h, a * e - b * d].map((v) => v / det)
+}
+
+/** dng_spline.h EvaluateSplineSegment. */
+function splineSegment(x, x0, y0, s0, x1, y1, s1) {
+  const a = x1 - x0
+  const b = (x - x0) / a
+  const c = (x1 - x) / a
+  return (y0 * (2 - c + b) + s0 * a * b) * c * c + (y1 * (2 - b + c) - s1 * a * c) * b * b
+}
+/** A power law with the SDK's spline toe (slope 32 at 0). */
+const toed = (gamma, x1, y1, slope1) => (x) => (x <= x1 ? splineSegment(x, 0, 0, 32, x1, y1, slope1) : x ** gamma)
+/** Table gamma codes 0..4 (dng_rgb_table::gamma_enum): encoding functions from dng_color_space. */
+const GAMMA_ENCODE = [
+  null,
+  encodeSrgb,
+  toed(1 / 1.8, 8.2118790552e-4, 0.019310851, 13.064306598),
+  toed(1 / 2.2, 0.0034800731, 0.0763027458, 9.9661890075),
+  (x) => (x <= 0.0180539685108078 ? 4.5 * x : 1.0992968268094429 * x ** 0.45 - 0.0992968268094429),
+]
+/** Inverse of a increasing function on 0..1 by bisection. */
+const inverse = (f) => (y) => {
+  let [lo, hi] = [0, 1]
+  for (let i = 0; i < 60; i++) {
+    const mid = (lo + hi) / 2
+    if (f(mid) < y) lo = mid
+    else hi = mid
+  }
+  return (lo + hi) / 2
+}
+
+/**
+ * The table applied to linear ProPhoto (0..1). table: { divisions, samples (red slowest, blue fastest), primaries,
+ * gamma, gamut }; amount as given to the renderer. Tetrahedral interpolation as RefRGBtoRGBTable3D.
+ */
+export function rgbTable(rgb, table, amount) {
+  const space = PRIMARIES[table.primaries]
+  const encodeMatrix = space === 'proPhoto' ? null : multiply(invert(toD50(TO_PCS[space])), toD50(TO_PCS.proPhoto))
+  const encodeGamma = GAMMA_ENCODE[table.gamma]
+  let c = rgb.map(clamp01)
+  let excess = [0, 0, 0]
+  if (encodeMatrix) {
+    const m = apply(encodeMatrix, c)
+    c = m.map(clamp01)
+    if (table.gamut === 1) excess = m.map((v, i) => v - c[i])
+  }
+  if (encodeGamma) c = c.map(encodeGamma)
+  const n = table.divisions
+  const scaled = c.map((v) => v * (n - 1))
+  const i = scaled.map((v) => Math.min(Math.trunc(v), n - 2))
+  const [fr, fg, fb] = scaled.map((v, k) => v - i[k])
+  const node = ([dr, dg, db]) => {
+    const k = (((i[0] + dr) * n + (i[1] + dg)) * n + (i[2] + db)) * 3
+    return [0, 1, 2].map((ch) => table.samples[k + ch] / 65535)
+  }
+  let corners
+  if (fg >= fr) {
+    if (fb >= fg) corners = [[0, 0, 1], [0, 1, 1], [fb, fg, fr]]
+    else if (fb >= fr) corners = [[0, 1, 0], [0, 1, 1], [fg, fb, fr]]
+    else corners = [[0, 1, 0], [1, 1, 0], [fg, fr, fb]]
+  } else if (fb >= fr) corners = [[0, 0, 1], [1, 0, 1], [fb, fr, fg]]
+  else if (fb >= fg) corners = [[1, 0, 0], [1, 0, 1], [fr, fb, fg]]
+  else corners = [[1, 0, 0], [1, 1, 0], [fr, fg, fb]]
+  const [o1, o2, [f1, f2, f3]] = corners
+  const [n0, n1, n2, n3] = [node([0, 0, 0]), node(o1), node(o2), node([1, 1, 1])]
+  const looked = [0, 1, 2].map((k) => (1 - f1) * n0[k] + (f1 - f2) * n1[k] + (f2 - f3) * n2[k] + f3 * n3[k])
+  c = c.map((v, k) => clamp01(v + amount * (looked[k] - v)))
+  if (encodeGamma) c = c.map(inverse(encodeGamma))
+  if (encodeMatrix) c = apply(invert(encodeMatrix), c.map((v, k) => v + excess[k])).map(clamp01)
+  return c
 }

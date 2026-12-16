@@ -2,6 +2,7 @@
 
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
+import type { RgbTable } from '../domain/crs/rgbTable'
 import type { LookSettings } from '../domain/look/look'
 import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domain/recipe/layer'
 import { decodeRaw } from '../engine/decode/decoder'
@@ -44,6 +45,12 @@ export type LayerSpec = { settings?: Partial<LookSettings> } & Partial<
   }
 >
 
+/** An RGB table written as plain JSON (samples as a number array), with the amount to apply it at. */
+export interface TableSpec {
+  table: Omit<RgbTable, 'samples'> & { samples: number[] }
+  amount: number
+}
+
 export interface PatchSpec {
   /** 'identity': no camera profile; a synthetic profile; otherwise the profile served at /camera-profile.dcp. */
   camera?: 'identity' | SyntheticCamera
@@ -52,6 +59,9 @@ export interface PatchSpec {
   /** Default true. */
   baseCurve?: boolean
   layers?: LayerSpec[]
+  table?: TableSpec
+  /** Default 'afterLayers'. */
+  tablePosition?: RenderRecipe['tablePosition']
   /** Linear camera RGB (white balance applied), 0 to 1, rendered as a one-row image. */
   pixels: number[][]
 }
@@ -125,10 +135,24 @@ function layerOf({ settings, curveLut, hsl, grade, calibration, grain, vignette,
   }
 }
 
-function recipeOf(spec: { exposure?: number; baseCurve?: boolean; layers?: LayerSpec[]; seed?: number }): RenderRecipe {
+function recipeOf(spec: {
+  exposure?: number
+  baseCurve?: boolean
+  layers?: LayerSpec[]
+  table?: TableSpec
+  tablePosition?: RenderRecipe['tablePosition']
+  seed?: number
+}): RenderRecipe {
   const layers = (spec.layers ?? []).map(layerOf)
   if (spec.exposure) layers.push(layerOf({ exposure: spec.exposure }))
-  return { layers, table: null, tablePosition: 'afterLayers', seed: spec.seed ?? 1, baseCurveEnabled: spec.baseCurve ?? true }
+  const table = spec.table ? { table: { ...spec.table.table, samples: Uint16Array.from(spec.table.table.samples) }, amount: spec.table.amount } : null
+  return {
+    layers,
+    table,
+    tablePosition: spec.tablePosition ?? 'afterLayers',
+    seed: spec.seed ?? 1,
+    baseCurveEnabled: spec.baseCurve ?? true,
+  }
 }
 
 function fromBase64(b64: string): Uint8Array {

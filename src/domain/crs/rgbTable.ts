@@ -5,11 +5,45 @@ export interface RgbTable {
   divisions: number
   /** Absolute 16-bit values, length divisions^3 * 3, red index slowest, blue fastest. */
   samples: Uint16Array
+  /** Index into TABLE_PRIMARIES. */
   primaries: number
+  /** Index into TABLE_GAMMAS. */
   gamma: number
+  /** Index into TABLE_GAMUTS. */
   gamut: number
   minAmount: number
   maxAmount: number
+}
+
+// The codes as Adobe DNG SDK 1.7.1 defines them (dng_rgb_table's primaries_enum, gamma_enum and gamut_enum in
+// dng_big_table.h): the colour space whose encoded values index the table, and whether colours outside its gamut are
+// clipped or keep their excess.
+export const TABLE_PRIMARIES = ['sRGB', 'Adobe RGB', 'ProPhoto', 'Display P3', 'Rec. 2020'] as const
+export const TABLE_GAMMAS = ['linear', 'sRGB', '1.8', '2.2', 'Rec. 709'] as const
+export const TABLE_GAMUTS = ['clip', 'extend'] as const
+
+/** False for codes or an amount range the DNG SDK rejects when it reads a table (dng_rgb_table::GetStream). */
+export function isSupportedRgbTable(t: RgbTable): boolean {
+  return (
+    t.primaries < TABLE_PRIMARIES.length &&
+    t.gamma < TABLE_GAMMAS.length &&
+    t.gamut < TABLE_GAMUTS.length &&
+    t.minAmount >= 0 &&
+    t.minAmount <= 1 &&
+    t.maxAmount >= 1
+  )
+}
+
+/**
+ * The amount the DNG SDK applies (dng_rgb_table::SetAmountRange and SetAmount): the range is pinned to 0..1 for the
+ * minimum and 1..2 for the maximum, the amount rounded to 0.01 and pinned to the range.
+ */
+export function tableAmount(t: RgbTable, amount: number): number {
+  const round = (v: number) => Math.round(v * 100) / 100
+  const pin = (lo: number, v: number, hi: number) => Math.min(hi, Math.max(lo, v))
+  const min = pin(0, round(t.minAmount), 1)
+  const max = pin(1, round(t.maxAmount), 2)
+  return pin(min, round(amount), max)
 }
 
 /** Character set of the text encoding: digit value = index in this string. */
