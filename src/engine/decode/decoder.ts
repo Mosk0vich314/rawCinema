@@ -32,7 +32,10 @@ const SETTINGS = {
   outputColor: 0, // raw camera colour space
   outputBps: 16,
   noAutoBright: true,
-  gamm: [1, 1] as [number, number], // linear
+  // Power 1, toe slope 1: linear. libraw-wasm 1.6.0 copies gamm into LibRaw's params.gamm only when the array holds all
+  // six entries (its typings say two); a shorter array is ignored without error and LibRaw keeps its default BT.709
+  // curve (0.45, 4.5). Entries 2 to 5 are outputs LibRaw computes itself.
+  gamm: [1, 1, 0, 0, 0, 0] as unknown as [number, number],
   highlight: 0, // clip
   userQual: 3, // AHD
 }

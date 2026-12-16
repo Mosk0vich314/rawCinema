@@ -34,3 +34,15 @@ test('decodes a Sony ARW at half size, rejects a JPEG and recovers', { skip, tim
     assert.deepEqual([again.width, again.height], [3120, 2084])
   })
 })
+
+test('the decoded data is linear in the sensor values (no gamma curve from LibRaw)', { skip, timeout: 300000 }, async () => {
+  await withHarness(async (page) => {
+    // Shadows and midtones of the raw scale. With LibRaw's default BT.709 curve the median ratios were 4.49, 4.17 and 2.95.
+    const bands = [[0.005, 0.02], [0.02, 0.08], [0.08, 0.5]]
+    const result = await page.evaluate(([n, b]) => window.__harness.decodeLinearity(n, b), [ARW, bands])
+    for (const band of result) {
+      assert.ok(band.pixels > 1000, `band ${band.low}-${band.high} holds ${band.pixels} pixels`)
+      assert.ok(Math.abs(band.ratio - 1) < 0.02, `decoded green / sensor green, median per band: ${JSON.stringify(result)}`)
+    }
+  })
+})

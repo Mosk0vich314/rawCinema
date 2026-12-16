@@ -10,6 +10,7 @@ import type { RgbTable } from '../domain/crs/rgbTable'
 import { lookFromPreset, type Look, type LookSettings } from '../domain/look/look'
 import { buildRecipe, defaultRecipeOptions, type RecipeOptions } from '../domain/recipe/buildRecipe'
 import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domain/recipe/layer'
+import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
@@ -472,6 +473,50 @@ const harness = {
     }
   },
 
+
+  /**
+   * Linearity of the decode: the green of each half-size pixel of decodeRaw against the mean of the two green sensor
+   * values of its 2x2 cell as LibRaw reads them (black subtracted, divided by white level minus black). Returns the
+   * median ratio of the two over the pixels whose sensor value lies in each band; a linear decode gives 1 in every
+   * band. Only for unrotated files (flip 0).
+   */
+  async decodeLinearity(name: string, bands: [number, number][]): Promise<{ low: number; high: number; pixels: number; ratio: number }[]> {
+    const bytes = await (await fetchSample(name)).arrayBuffer()
+    const image = await decodeRaw(bytes.slice(0), { half: true })
+    const raw = new LibRaw()
+    try {
+      await raw.open(new Uint8Array(bytes), {})
+      const meta = await raw.metadata(true)
+      const sensor = await raw.rawImageData()
+      if (!meta || !sensor || meta.flip !== 0) throw new Error(`${name}: no metadata or sensor data, or a rotated file (flip ${meta?.flip})`)
+      const { black, maximum } = meta.color_data!
+      const filters = (meta.filters ?? 0) >>> 0
+      const colour = (row: number, col: number) => (filters >>> ((((row << 1) & 14) | (col & 1)) << 1)) & 3
+      const at = (row: number, col: number) => sensor.data[(row + sensor.top_margin) * sensor.raw_width + col + sensor.left_margin]
+      const ratios = bands.map(() => [] as number[])
+      for (let y = 0; y < image.height; y++) {
+        for (let x = 0; x < image.width; x++) {
+          let sum = 0
+          let count = 0
+          for (const [row, col] of [[2 * y, 2 * x], [2 * y, 2 * x + 1], [2 * y + 1, 2 * x], [2 * y + 1, 2 * x + 1]]) {
+            if (colour(row, col) % 2 === 1) {
+              sum += at(row, col)
+              count++
+            }
+          }
+          const expected = (sum / count - black) / (maximum - black)
+          const i = bands.findIndex(([low, high]) => expected >= low && expected < high)
+          if (i >= 0) ratios[i].push(image.data[(y * image.width + x) * 3 + 1] / 65535 / expected)
+        }
+      }
+      return bands.map(([low, high], i) => {
+        const r = ratios[i].sort((a, b) => a - b)
+        return { low, high, pixels: r.length, ratio: r.length ? r[Math.floor(r.length / 2)] : NaN }
+      })
+    } finally {
+      raw.dispose()
+    }
+  },
 
   /** Decodes /samples/<name>, which the test server serves from samplesDir. */
   async decodeSample(name: string, half: boolean): Promise<DecodeSummary> {

@@ -91,6 +91,9 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 - Times on the PC: half size about 0.5-0.7 s, full size about 1.1-1.9 s (bilinear) and 1.9-3.4 s (AHD).
 - The spike page is published at https://mosk0vich314.github.io/rawCinema/spikes/decode-arw/ (GitHub Pages serves
   the `main` branch root, so a push is a deploy; push only when the user asks).
+- libraw-wasm 1.6.0 ignores `gamm` unless it has all six entries (its typings say two) and then keeps LibRaw's BT.709
+  output curve; the decoder passes `[1, 1, 0, 0, 0, 0]` for linear output (found in Task 11-D, see
+  `docs/notes/2026-12-fidelity.md`).
 - Phone result (2026-12-16, Galaxy S25 Ultra, Brave, one file DSC02149.ARW at ISO 400, from the user's screenshot):
   half size 699 ms open + 869 ms process (first run, includes loading the library); full size AHD 3155 ms;
   full size bilinear 2450 ms; all three completed. The web platform is confirmed. Not measured: peak memory, and

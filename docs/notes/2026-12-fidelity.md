@@ -147,3 +147,80 @@ an overridden constant reaches the renderer.
 What these results cannot rule out: a misreading of the reference JPEG. Its values were read without colour management
 (the embedded profile is sRGB); a check with Pillow on `DSC01985-Blade Runner 2049.jpg` gave mean RGB 20.3, 19.8, 13.6
 after a 4x box reduction, consistent with the tool's mean L* of 6.6 for that reference.
+
+
+## Task 11-D: why the renders were brighter than Lightroom (2026-12-16)
+
+**Superseded numbers.** Every result above this section (the sixteen rows, the means of the four orders and the two
+"other runs") was measured with a decoder that handed the renderer gamma-encoded data. They are kept as the record of
+that state; the numbers below replace them.
+
+### Observations
+
+- Reproduced first (`npm run compare -- --refs looks --label 11d-before`, lookFirst, afterLayers, seed 1): the same
+  numbers as the first four rows above (mean of the four means 22.33, ΔL* +17.90 to +29.31).
+- Independent reference for the base rendering: each ARW embeds a full-size (5504x4128) camera JPEG
+  (libraw-wasm `thumbnailData()`). Mean L* (box-reduced to 1376x1032, no colour management) of that JPEG against the
+  app's base render (Adobe Standard, no look, grain off, half-size decode, camera framing):
+
+  | Photo | Camera JPEG | App base before | App base after | LibRaw sRGB (BT.709 gamma, no tone curve) |
+  |---|---|---|---|---|
+  | DSC01985 | 4.76 | 17.34 | 5.32 | 2.62 |
+  | DSC02029 | 36.56 | 54.77 | 31.75 | 20.38 |
+  | DSC02047 | 39.05 | 56.01 | 33.67 | 19.48 |
+  | DSC02052 | 33.38 | 54.94 | 27.15 | 17.19 |
+
+  Medians of L* (camera JPEG / before / after): DSC01985 1.42 / 10.85 / 2.19, DSC02029 23.33 / 49.07 / 16.78,
+  DSC02047 55.09 / 78.22 / 47.84, DSC02052 25.87 / 51.80 / 18.33. Before the fix the base render was brighter than
+  the camera's own JPEG by 12.6 to 21.6 mean L*, which is far beyond the usual difference between a camera JPEG and a
+  raw converter's default.
+- Bisection on the pipeline (linear statistics over the camera framing for each stage) showed that the brightness was
+  already wrong at the first stage, the data the decoder returns: for DSC02052 the decoded green median was 0.1025 of
+  white while the sensor's green median (LibRaw `rawImageData()`, black 512 subtracted, divided by 16383 - 512) was
+  0.0229. The ratio decoded / sensor was not constant: in DSC01985, median 4.49 for sensor values 0.005-0.02, 4.17 for
+  0.02-0.08 and 2.95 for 0.08-0.5. That is the shape of the BT.709 curve (0.45 power, toe slope 4.5), LibRaw's default
+  output gamma: 1.099 x 0.0925^0.45 - 0.099 = 0.277, the decoded value measured for a sensor value of 0.0925.
+- Cause: `src/engine/decode/decoder.ts` asked for linear output with `gamm: [1, 1]`. libraw-wasm 1.6.0
+  (`libraw_wrapper.cpp`, `applySettings`, tag v1.6.0 on GitHub ybouane/LibRaw-Wasm) copies `gamm` into LibRaw's
+  `params.gamm` only when the array holds 6 values, so the two-value array was ignored without any error and LibRaw kept
+  its default curve (LibRaw documentation, libraw_output_params_t: "By default settings for rec. BT.709 are used:
+  power 2.222 ... and slope 4.5 ... for linear curve set gamm[0]/gamm[1] to 1.0"; "Remaining 4 values are filled
+  automatically"). The package's own typings declare `gamm` as a two-value tuple.
+- Fix: `gamm: [1, 1, 0, 0, 0, 0]`. After it the decoded/sensor ratio is 0.9987 to 0.9999 in all three bands on all four
+  files, so LibRaw's 16-bit output is linear with white level at 65535 and no maximum adjustment acted on these files.
+
+### Comparison after the fix (seed 1)
+
+| Order | Table position | Reference | Mean ΔE00 | p95 ΔE00 | ΔL* |
+|---|---|---|---|---|---|
+| lookFirst | afterLayers | DSC01985-Blade Runner 2049.jpg | 10.14 | 20.47 | 4.94 |
+| lookFirst | afterLayers | DSC02029-Paris, Texas.jpg | 3.02 | 7.46 | 1.03 |
+| lookFirst | afterLayers | DSC02047-Roma.jpg | 8.14 | 16.70 | 5.63 |
+| lookFirst | afterLayers | DSC02052-Il conformista.jpg | 4.91 | 7.68 | 0.95 |
+
+| Order | Table position | Mean of the four means | Mean of the four p95 |
+|---|---|---|---|
+| lookFirst | afterLayers | 6.55 | 13.08 |
+| lookFirst | betweenLayers | 6.96 | 13.72 |
+| profileFirst | afterLayers | 6.82 | 13.12 |
+| profileFirst | betweenLayers | 7.33 | 13.07 |
+
+Before the fix the same four rows gave a mean of 22.33 (lookFirst, afterLayers). No constant of
+`src/engine/tuning.ts` and no field of `defaultRecipeOptions` was changed.
+
+### Interpretation and what remains open
+
+- The brightness excess came from the decoder, not from the camera profile, the base curve, the look sliders or the
+  colour table: those stages were applied to data that was already too bright by a factor of about 3 in the midtones
+  (1.6 stops) and 4.5 in the deep shadows (2.2 stops).
+- After the fix the app's base render is somewhat darker than the camera's JPEG on three of four photos (by 4.8 to
+  6.2 mean L*) and slightly brighter on the darkest one (+0.6). A camera JPEG is not Lightroom's default rendering, so
+  this says nothing yet about the camera's baseline exposure; that needs the base exports (part B).
+- `DSC01985-Blade Runner 2049` (+4.9 L*) and `DSC02047-Roma` (+5.6 L*, lens profile on) remain brighter than the
+  reference. In both the look layers lift the shadows a lot (DSC01985: median linear luminance 0.0026 after the base
+  pass, 0.0105 after the first layer, against 0.0049 in the reference). Whether that is the slider maths or the order
+  is for part B; it was not investigated here.
+- Not ruled out: LibRaw's `adjust_maximum_thr` (default 0.75) lowers the white level to the brightest value in the
+  frame when that is above 75 % of the white level, which would brighten a photo with no clipped pixel by up to 0.4
+  stops. All four sample photos have pixels at the white level, so it did not act here.
+- The order and table position still cannot be chosen: the four means span 6.55 to 7.33.
