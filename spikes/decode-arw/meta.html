@@ -1,0 +1,15 @@
+<!doctype html><meta charset="utf-8"><pre id="log"></pre>
+<script type="module">
+import LibRaw from './vendor/libraw-wasm/index.js';
+const q = new URLSearchParams(location.search).get('file');
+const buf = await (await fetch('/samples/' + q)).arrayBuffer();
+const raw = new LibRaw();
+await raw.open(new Uint8Array(buf), { useCameraWb: true, halfSize: true, outputColor: 0, outputBps: 16, noAutoBright: true, gamm: [1, 1] });
+const m = await raw.metadata(true);
+const img = await raw.imageData();
+const pick = { width: m.width, height: m.height, raw_width: m.raw_width, raw_height: m.raw_height, iwidth: m.iwidth, iheight: m.iheight, top_margin: m.top_margin, left_margin: m.left_margin, flip: m.flip,
+  raw_inset_crops: m.raw_inset_crops, raw_aspect: m.raw_aspect, cam_mul: m.color_data && m.color_data.cam_mul, pre_mul: m.color_data && m.color_data.pre_mul, black: m.color_data && m.color_data.black, maximum: m.color_data && m.color_data.maximum,
+  cam_xyz: m.color_data && m.color_data.cam_xyz, rgb_cam: m.color_data && m.color_data.rgb_cam, dng_levels: m.color_data && m.color_data.dng_levels, sony: m.sony, lens: m.lens && m.lens.Lens,
+  out: { w: img.width, h: img.height, bits: img.bits, type: img.data.constructor.name } };
+document.getElementById('log').textContent = JSON.stringify(pick) + '\ndone';
+</script>
