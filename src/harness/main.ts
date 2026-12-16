@@ -3,7 +3,9 @@
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
 import { decodeRaw } from '../engine/decode/decoder'
-import { createRenderer, type Renderer } from '../engine/gl/renderer'
+import { baseCurve } from '../engine/baseCurve'
+import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
+import { EXPOSURE_STOPS_PER_UNIT } from '../engine/tuning'
 
 export interface DecodeSummary {
   width: number
@@ -15,9 +17,19 @@ export interface DecodeSummary {
   mean: [number, number, number]
 }
 
+/** A CameraTransform written as plain JSON (tables as number arrays), for synthetic profiles built by the tests. */
+export interface SyntheticCamera {
+  cameraToProPhoto: number[]
+  hueSatDims: [number, number, number]
+  hueSat: number[]
+  lookTableDims?: [number, number, number]
+  lookTable?: number[]
+  baselineExposureOffset: number
+}
+
 export interface PatchSpec {
-  /** 'identity': no camera profile; otherwise the profile served at /camera-profile.dcp. */
-  camera?: 'identity'
+  /** 'identity': no camera profile; a synthetic profile; otherwise the profile served at /camera-profile.dcp. */
+  camera?: 'identity' | SyntheticCamera
   exposure?: number
   /** Default true. */
   baseCurve?: boolean
@@ -46,8 +58,21 @@ function loadDcp(): Promise<DcpProfile> {
   return dcp
 }
 
-async function cameraFor(kind: 'identity' | undefined, neutral: [number, number, number]): Promise<CameraTransform | null> {
-  return kind === 'identity' ? null : cameraTransform(await loadDcp(), neutral)
+async function cameraFor(
+  kind: 'identity' | SyntheticCamera | undefined,
+  neutral: [number, number, number],
+): Promise<CameraTransform | null> {
+  if (kind === 'identity') return null
+  if (kind) {
+    return {
+      ...kind,
+      temperature: 5000,
+      tint: 0,
+      hueSat: Float32Array.from(kind.hueSat),
+      lookTable: kind.lookTable ? Float32Array.from(kind.lookTable) : undefined,
+    }
+  }
+  return cameraTransform(await loadDcp(), neutral)
 }
 
 function patchImage(pixels: number[][]) {
@@ -76,6 +101,16 @@ async function toPngBase64(rgba: Uint8Array, width: number, height: number): Pro
 }
 
 const harness = {
+  /** Values the tests' CPU reference needs: the output matrix (row-major) and the exposure tuning constant. */
+  constants(): { proPhotoToSrgb: number[]; exposureStopsPerUnit: number } {
+    return { proPhotoToSrgb: [...PROPHOTO_TO_SRGB], exposureStopsPerUnit: EXPOSURE_STOPS_PER_UNIT }
+  },
+
+  /** The base tone curve evaluated on the CPU. */
+  baseCurve(x: number): number {
+    return baseCurve(x)
+  },
+
   /** Renders a one-row synthetic image and returns its sRGB 0..255 triples. */
   async renderPatch(spec: PatchSpec): Promise<number[][]> {
     patchRenderer ??= createRenderer(document.createElement('canvas'))

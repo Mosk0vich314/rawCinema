@@ -1,7 +1,7 @@
 #version 300 es
 // Base pass: camera RGB to linear ProPhoto with the camera profile, then exposure, the profile's look table and the
-// base tone curve, following the order of dng_render_task::ProcessArea in Adobe's DNG SDK 1.7.1. Values are pinned
-// to 0..1 where the SDK pins them (no overrange support). Framebuffer row 0 is the top row of the image.
+// base tone curve (hue-preserving, as the SDK's RGB tone), following the order of dng_render_task::ProcessArea in
+// Adobe's DNG SDK 1.7.1. Values are pinned to 0..1 where the SDK pins them (no overrange support). Framebuffer row 0 is the top row of the image.
 precision highp float;
 precision highp int;
 precision highp usampler2D;
@@ -126,12 +126,24 @@ float baseCurve(float x) {
   return mix(texelFetch(u_baseCurve, ivec2(index, 0), 0).r, texelFetch(u_baseCurve, ivec2(index + 1, 0), 0).r, fract1);
 }
 
+// RefBaselineRGBTone: the curve maps the largest and the smallest channel; the middle channel keeps its relative
+// position between them, which preserves the hue (the SDK's seven sorted cases reduce to this one expression).
+vec3 rgbTone(vec3 rgb) {
+  vec3 c = clamp(rgb, 0.0, 1.0);
+  float hi = max(c.r, max(c.g, c.b));
+  float lo = min(c.r, min(c.g, c.b));
+  float hiOut = baseCurve(hi);
+  if (hi == lo) return vec3(hiOut);
+  float loOut = baseCurve(lo);
+  return loOut + (hiOut - loOut) * (c - lo) / (hi - lo);
+}
+
 void main() {
   vec2 point = u_view.xy + gl_FragCoord.xy / u_outSize * u_view.zw;
   vec3 rgb = clamp(u_cameraToProPhoto * sampleSource(point), 0.0, 1.0);
   if (u_hueSatEnabled) rgb = hueSatMap(rgb, u_hueSat, u_hueSatDims);
   rgb = clamp(rgb * u_exposureGain, 0.0, 1.0);
   if (u_lookEnabled) rgb = hueSatMap(rgb, u_look, u_lookDims);
-  if (u_baseCurveEnabled) rgb = vec3(baseCurve(rgb.r), baseCurve(rgb.g), baseCurve(rgb.b));
+  if (u_baseCurveEnabled) rgb = rgbTone(rgb);
   outColor = vec4(rgb, 1.0);
 }

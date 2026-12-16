@@ -1,6 +1,6 @@
-// WebGL2 renderer. Passes, all in RGBA16F targets: "base" (camera profile, exposure, look table, base tone curve,
-// giving base-curved linear ProPhoto) and "output" (ProPhoto to sRGB, clip, sRGB encoding, into an RGBA8 target that
-// readPixels reads and that is copied to the canvas). Textures and programs persist across renders and are all
+// WebGL2 renderer. Passes: "base" into an RGBA16F target (camera profile, exposure, look table, hue-preserving base
+// tone curve, giving base-curved linear ProPhoto) and "output" (ProPhoto to sRGB, clip, sRGB encoding, into an RGBA8
+// target that readPixels reads and that is copied to the canvas). Textures and programs persist across renders and are all
 // rebuilt when a lost context is restored.
 
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
