@@ -2,26 +2,30 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Current state
+## Commands and layout (stage 1)
 
-This repository holds no code yet. It was created on 2026-12-14 to carry `HANDOFF.md`, the record of a brainstorming
-session that is still open. There are no build, lint or test commands, and the platform has not been chosen. Read
-`HANDOFF.md` first: it lists the decisions taken, the question left unanswered and the agreed next steps.
-
-Update this file once a stack exists (commands, architecture). Do not add commands here before they work.
-
-## Commands and layout (stage 1 scaffold)
-
-The web app now exists at the repository root (the earlier statement that there is no code is superseded).
+The web app lives at the repository root. The repository was created on 2026-12-14 to carry `HANDOFF.md`, the record
+of the brainstorming; that session is closed and `HANDOFF.md` is now only a pointer to the spec, the plan and the notes.
 
 - `npm run dev`, `npm test` (Vitest, jsdom), `npm run typecheck`, `npm run build` (`tsc -b && vite build`, writes
   `dist/` with `manifest.webmanifest` and `sw.js`), `npm run preview`.
-- `npm run test:gpu` (`node --test tests/gpu/`) drives the engine in headless Chromium. `npm run compare`
-  (`tools/compare/run.mjs`) measures renders against the Lightroom reference exports in `samples/`; usage and results
-  in `docs/notes/2026-12-fidelity.md`. `npm run e2e` (`tests/e2e/smoke.mjs`) is declared but its file arrives with a
-  later task of the stage 1 plan.
-- Layout: `src/domain` (pure logic), `src/engine` (rendering; every constant approximating an Adobe slider lives in
-  `src/engine/tuning.ts`), `src/data` (storage and import), `src/ui` (screens). `spikes/` is throwaway.
+- `npm run typecheck` is `tsc -b --noEmit`. `npm run build:harness` builds `gpu-harness.html` into `dist-harness/`
+  (never deployed), the page the GPU tests drive.
+- `npm run test:gpu` (`node --test tests/gpu/*.test.mjs`) drives the engine in headless Chromium and needs a browser
+  with a GPU. `npm run compare` (`tools/compare/run.mjs`) measures renders against the Lightroom reference exports in
+  `samples/`; usage and results in `docs/notes/2026-12-fidelity.md`. `npm run e2e` builds, then runs
+  `tests/e2e/smoke.mjs`: the production build in headless Chromium on a phone-sized viewport, offline through the
+  service worker, and (when `tools/local.json` exists) a real import, open and export. Neither `test:gpu` nor `e2e`
+  runs in CI; Vitest does not collect `tests/**` (see its `exclude` in `vite.config.ts`).
+- `.github/workflows/deploy.yml`: on pushes to `main` it runs `npm ci`, `npm test`, `npm run typecheck`,
+  `npm run build` and deploys `dist/` to GitHub Pages. It only takes effect once Pages is switched from "branch" to
+  "GitHub Actions" (a decision for the user; the spike URL below stops working then).
+- Layout: `src/domain` (pure logic: `crs` XMP and RNI colour-table parsing, `dcp` camera profile, `recipe` slider
+  and curve maths, `look`, `compare` colour-difference measures), `src/engine` (rendering; `decode` LibRaw,
+  `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
+  lives in `src/engine/tuning.ts`), `src/data` (IndexedDB storage and file import), `src/ui` (the import panel and
+  the bare workbench screen), `src/harness` (entry of the GPU test page). `tests/gpu` and `tests/e2e` hold the
+  browser tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
 - Vite `base` is `/rawCinema/`; `libraw-wasm` is excluded from `optimizeDeps` and workers use ES module format.
 - Real files are read only through the git-ignored `tools/local.json` (shape in `tools/local.example.json`: `rniDir`,
   `presetsDir`, `dcpPath`, `samplesDir`; the locations are listed above). Tests that need them skip themselves when it
@@ -94,12 +98,22 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 - libraw-wasm 1.6.0 ignores `gamm` unless it has all six entries (its typings say two) and then keeps LibRaw's BT.709
   output curve; the decoder passes `[1, 1, 0, 0, 0, 0]` for linear output (found in Task 11-D, see
   `docs/notes/2026-12-fidelity.md`).
+- LibRaw's `adjust_maximum_thr` (default 0.75) lowers the white level to the brightest value in the frame when that
+  is above 75 % of the white level, which brightens a photo with no clipped pixel; Adobe keeps the camera's white
+  level. The decoder passes `adjustMaximumThr: 0` (the name libraw-wasm 1.6.0 reads) to keep it (Task 11-D, same note).
 - Phone result (2026-12-16, Galaxy S25 Ultra, Brave, one file DSC02149.ARW at ISO 400, from the user's screenshot):
   half size 699 ms open + 869 ms process (first run, includes loading the library); full size AHD 3155 ms;
   full size bilinear 2450 ms; all three completed. The web platform is confirmed. Not measured: peak memory, and
   behaviour once the GPU rendering pipeline is added on top.
 
 ## Agreed order of work
+
+Status (2026-12-16): steps 1 to 3 are done, and Stage 1 of the plan (`docs/superpowers/plans/2026-12-16-stage1-engine.md`:
+engine, bare screen, full-resolution export) is built on branch `stage1-engine`. That branch is not pushed yet, the
+deploy workflow has not run and the app has not been checked on the phone (plan Task 13, steps 2 to 4, need the user).
+Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports; until then the look results in
+`docs/notes/2026-12-fidelity.md` are provisional and nothing in `src/engine/tuning.ts` has been tuned. Stages 2 to 4 of
+the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own plan.
 
 1. Finish the brainstorming (superpowers:brainstorming), starting from the open usage question in `HANDOFF.md`.
 2. Before any UI work, run a spike: decode a real a6700 ARW on the S25 Ultra and measure time and memory. This needs
