@@ -1,5 +1,7 @@
 # Sample RAW files and purchased RNI profiles stay local: never commit them (the site will be public)
 samples/
+tools/local.json
+samples/compare/
 spikes/decode-arw/preview*.png
 *.ARW
 *.arw
