@@ -21,8 +21,9 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   photo is open and nothing runs). Neither `test:gpu` nor `e2e`
   runs in CI; Vitest does not collect `tests/**` (see its `exclude` in `vite.config.ts`).
 - `.github/workflows/deploy.yml`: on pushes to `main` it runs `npm ci`, `npm test`, `npm run typecheck`,
-  `npm run build` and deploys `dist/` to GitHub Pages. It only takes effect once Pages is switched from "branch" to
-  "GitHub Actions" (a decision for the user; the spike URL below stops working then).
+  `npm run build` and deploys `dist/` to GitHub Pages. Pages was switched from "branch" to
+  "GitHub Actions" on 2026-12-17 with the user's approval, so a push to `main` deploys the app; push only when the
+  user asks. The app is live at https://mosk0vich314.github.io/rawCinema/.
 - Layout: `src/domain` (pure logic: `crs` XMP and RNI colour-table parsing, `dcp` camera profile, `recipe` slider
   and curve maths, `look`, `compare` colour-difference measures), `src/engine` (rendering; `decode` LibRaw,
   `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
@@ -97,9 +98,8 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 - It works without the cross-origin isolation headers, i.e. as GitHub Pages serves files, so that worry is closed.
   `coi.html` (with `coi-serviceworker`) also works and turns isolation on, but is not required.
 - Times on the PC: half size about 0.5-0.7 s, full size about 1.1-1.9 s (bilinear) and 1.9-3.4 s (AHD).
-- The spike page is published at https://mosk0vich314.github.io/rawCinema/spikes/decode-arw/ (GitHub Pages serves
-  the `main` branch root, so a push is a deploy; push only when the user asks). This URL stops working once Pages is
-  switched to "GitHub Actions": the workflow deploys only the app's `dist/`.
+- The spike page was published at https://mosk0vich314.github.io/rawCinema/spikes/decode-arw/ until 2026-12-17; the
+  URL no longer works because the workflow deploys only the app's `dist/`.
 - libraw-wasm 1.6.0 ignores `gamm` unless it has all six entries (its typings say two) and then keeps LibRaw's BT.709
   output curve; the decoder passes `[1, 1, 0, 0, 0, 0]` for linear output (found in Task 11-D, see
   `docs/notes/2026-12-fidelity.md`).
@@ -113,9 +113,12 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 
 ## Agreed order of work
 
-Status (2026-12-16): steps 1 to 3 are done, and Stage 1 of the plan (`docs/superpowers/plans/2026-12-16-stage1-engine.md`:
-engine, bare screen, full-resolution export) is built on branch `stage1-engine`. That branch is not pushed yet, the
-deploy workflow has not run and the app has not been checked on the phone (plan Task 13, steps 2 to 4, need the user).
+Status (2026-12-17): steps 1 to 3 are done, and Stage 1 of the plan (`docs/superpowers/plans/2026-12-16-stage1-engine.md`:
+engine, bare screen, full-resolution export) is built. `main` was fast-forwarded to `stage1-engine` and both were
+pushed on 2026-12-17; the deploy workflow ran and the live page loads without errors. The app has not been checked on
+the phone yet (plan Task 13, steps 3 and 4, need the user's report: import time, time to first preview, whether the
+full-size export completes, how it looks next to Lightroom). The working ledger of the plan's execution, with every
+review outcome and deferred item, is in the git-ignored `.superpowers/sdd/2026-12-16-stage1-engine/progress.md`.
 Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports; until then the look results in
 `docs/notes/2026-12-fidelity.md` are provisional and nothing in `src/engine/tuning.ts` has been tuned. Stages 2 to 4 of
 the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own plan.
@@ -131,8 +134,11 @@ the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own 
 
 - Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports.
 - The phone check is the gate for Stage 1: peak memory, export time, ARW files visible in the Android file picker, one
-  portrait (rotated) file, and the first CI run of the deploy workflow.
-- GitHub Pages must be switched to "GitHub Actions" together with the first push of the app.
+  portrait (rotated) file.
+- Before the first push, unpushed history was rewritten (user's approval) to remove values copied from real files
+  from test fixtures and the plan; local branches `backup/pre-rewrite-main` and `backup/pre-rewrite-stage1` keep the
+  old history and must never be pushed. Still public, pending the user's decision: one sample photo's white-balance
+  multipliers and "As Shot" values (plan, `cameraTransform.test.ts`) and photo file names in the fidelity notes.
 - No white-balance control exists yet, although the design lists temperature and tint (a later stage).
 - One camera profile per camera model is stored: importing a second `.dcp` for the same model replaces the first.
 
