@@ -1,6 +1,9 @@
 // Browser test harness: tests/gpu drive the engine through window.__harness in a real Chromium page.
 
+import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
+import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
 import { decodeRaw } from '../engine/decode/decoder'
+import { createRenderer, type Renderer } from '../engine/gl/renderer'
 
 export interface DecodeSummary {
   width: number
@@ -12,7 +15,143 @@ export interface DecodeSummary {
   mean: [number, number, number]
 }
 
+export interface PatchSpec {
+  /** 'identity': no camera profile; otherwise the profile served at /camera-profile.dcp. */
+  camera?: 'identity'
+  exposure?: number
+  /** Default true. */
+  baseCurve?: boolean
+  /** Linear camera RGB (white balance applied), 0 to 1, rendered as a one-row image. */
+  pixels: number[][]
+}
+
+export interface SampleOptions {
+  camera?: 'identity'
+  exposure?: number
+  baseCurve?: boolean
+}
+
+/** Camera neutral of DSC01985 (Lightroom "As Shot" 3000 K), used for synthetic patches with the real profile. */
+const PATCH_NEUTRAL: [number, number, number] = [0.5438, 1, 0.3716]
+
+let dcp: Promise<DcpProfile> | null = null
+
+/** The camera profile at /camera-profile.dcp, which the test server serves from dcpPath. */
+function loadDcp(): Promise<DcpProfile> {
+  dcp ??= fetch('/camera-profile.dcp').then(async (response) => {
+    if (!response.ok) throw new Error(`camera profile: HTTP ${response.status}`)
+    return parseDcp(await response.arrayBuffer())
+  })
+  dcp.catch(() => (dcp = null)) // a failed fetch is retried on the next call
+  return dcp
+}
+
+async function cameraFor(kind: 'identity' | undefined, neutral: [number, number, number]): Promise<CameraTransform | null> {
+  return kind === 'identity' ? null : cameraTransform(await loadDcp(), neutral)
+}
+
+function patchImage(pixels: number[][]) {
+  const data = Uint16Array.from(pixels.flat(), (v) => Math.round(Math.min(1, Math.max(0, v)) * 65535))
+  return { width: pixels.length, height: 1, data }
+}
+
+function triples(rgba: Uint8Array): number[][] {
+  const out: number[][] = []
+  for (let i = 0; i < rgba.length; i += 4) out.push([rgba[i], rgba[i + 1], rgba[i + 2]])
+  return out
+}
+
+let patchRenderer: Renderer | null = null
+
+async function toPngBase64(rgba: Uint8Array, width: number, height: number): Promise<string> {
+  const canvas = new OffscreenCanvas(width, height)
+  const context = canvas.getContext('2d')
+  if (!context) throw new Error('no 2D canvas')
+  context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer), width, height), 0, 0)
+  const blob = await canvas.convertToBlob({ type: 'image/png' })
+  const bytes = new Uint8Array(await blob.arrayBuffer())
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
+}
+
 const harness = {
+  /** Renders a one-row synthetic image and returns its sRGB 0..255 triples. */
+  async renderPatch(spec: PatchSpec): Promise<number[][]> {
+    patchRenderer ??= createRenderer(document.createElement('canvas'))
+    patchRenderer.setImage(patchImage(spec.pixels))
+    patchRenderer.setCamera(await cameraFor(spec.camera, PATCH_NEUTRAL))
+    patchRenderer.setRecipe({ baseCurveEnabled: spec.baseCurve ?? true, exposure: spec.exposure ?? 0 })
+    patchRenderer.render()
+    return triples(patchRenderer.readPixels())
+  },
+
+  /** Decodes /samples/<name> at half size and renders the camera's framing; png is base64. */
+  async renderSample(name: string, options: SampleOptions = {}): Promise<{ width: number; height: number; png: string; mean: number[] }> {
+    const response = await fetch(`/samples/${encodeURIComponent(name)}`)
+    if (!response.ok) throw new Error(`sample ${name}: HTTP ${response.status}`)
+    const image = await decodeRaw(await response.arrayBuffer(), { half: true })
+    const renderer = createRenderer(document.createElement('canvas'))
+    try {
+      renderer.setImage(image)
+      renderer.setCamera(await cameraFor(options.camera, image.neutral))
+      renderer.setRecipe({ baseCurveEnabled: options.baseCurve ?? true, exposure: options.exposure ?? 0 })
+      const { left, top, width, height } = image.crop
+      renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
+      const rgba = renderer.readPixels()
+      const sum = [0, 0, 0]
+      for (let i = 0; i < rgba.length; i += 4) for (let c = 0; c < 3; c++) sum[c] += rgba[i + c]
+      return { width, height, png: await toPngBase64(rgba, width, height), mean: sum.map((s) => s / (width * height)) }
+    } finally {
+      renderer.destroy()
+    }
+  },
+
+  /** Name of the error createRenderer throws on a canvas without WebGL2. */
+  rendererUnavailable(): string {
+    const canvas = document.createElement('canvas')
+    canvas.getContext = (() => null) as typeof canvas.getContext
+    try {
+      createRenderer(canvas)
+      return 'no error'
+    } catch (e) {
+      return e instanceof Error ? e.name : String(e)
+    }
+  },
+
+  /** Renders a patch, loses and restores the WebGL context, renders again; restored: the callback fired. */
+  async contextRoundTrip(spec: PatchSpec): Promise<{ before: number[][]; restored: boolean; after: number[][] }> {
+    const canvas = document.createElement('canvas')
+    const renderer = createRenderer(canvas)
+    try {
+      renderer.setImage(patchImage(spec.pixels))
+      renderer.setCamera(await cameraFor(spec.camera, PATCH_NEUTRAL))
+      renderer.setRecipe({ baseCurveEnabled: spec.baseCurve ?? true, exposure: spec.exposure ?? 0 })
+      renderer.render()
+      const before = triples(renderer.readPixels())
+
+      const lose = canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')
+      if (!lose) throw new Error('WEBGL_lose_context is not available')
+      const restored = new Promise<boolean>((resolve) => {
+        renderer.onContextRestored(() => resolve(true))
+        setTimeout(() => resolve(false), 10000)
+      })
+      const lost = new Promise((resolve) => canvas.addEventListener('webglcontextlost', resolve, { once: true }))
+      lose.loseContext()
+      await lost
+      // Restoring is allowed only once the lost event has been fully dispatched.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      lose.restoreContext()
+      const didRestore = await restored
+
+      renderer.render()
+      return { before, restored: didRestore, after: triples(renderer.readPixels()) }
+    } finally {
+      renderer.destroy()
+    }
+  },
+
+
   /** Decodes /samples/<name>, which the test server serves from samplesDir. */
   async decodeSample(name: string, half: boolean): Promise<DecodeSummary> {
     const response = await fetch(`/samples/${encodeURIComponent(name)}`)

@@ -1,5 +1,5 @@
 // Serves gpu-harness.html with Vite and drives it in headless Chromium. /samples/<name> is served from the
-// samplesDir of tools/local.json. With HARNESS_BUILD=1 the harness is built (npm run build:harness) and served by
+// samplesDir of tools/local.json and /camera-profile.dcp is the file at its dcpPath (read in place, never copied). With HARNESS_BUILD=1 the harness is built (npm run build:harness) and served by
 // `vite preview`, which checks the production bundle instead of the dev server.
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -20,10 +20,17 @@ export function samplePath(name) {
   return existsSync(path) ? path : null
 }
 
+/** Path of the camera profile (.dcp), or null when tools/local.json or the file is missing. */
+export function cameraProfilePath() {
+  return local?.dcpPath && existsSync(local.dcpPath) ? local.dcpPath : null
+}
+
 function samplesMiddleware(req, res, next) {
   const url = new URL(req.url ?? '/', 'http://localhost')
-  if (!url.pathname.startsWith('/samples/')) return next()
-  const path = samplePath(decodeURIComponent(url.pathname.slice('/samples/'.length)))
+  let path
+  if (url.pathname === '/camera-profile.dcp') path = cameraProfilePath()
+  else if (url.pathname.startsWith('/samples/')) path = samplePath(decodeURIComponent(url.pathname.slice('/samples/'.length)))
+  else return next()
   if (!path) {
     res.statusCode = 404
     return res.end()
