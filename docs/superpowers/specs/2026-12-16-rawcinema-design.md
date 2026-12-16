@@ -80,6 +80,13 @@ route proves impossible. The spikes below removed the two doubts that could have
   text, then zlib, then a header (type 1, version 1, 3 dimensions, 32 divisions), 32x32x32x3 16-bit samples stored
   as differences from the identity table, then primaries, gamma and gamut codes and the minimum and maximum amount.
   Checked on one profile ("Kodak Portra 800 v2": codes 0, 1, 0; amount 0 to 2).
+- A scan of the user's files (2026-12-16): the 36 looks reference 33 distinct RNI profiles, all present. Every look
+  sets contrast, highlights and blacks; 35 set shadows and clarity; 34 grain; 31 vignette; 30 split toning; most use
+  HSL; 12 a master tone curve; 17 texture; 15 dehaze. None sets exposure, white balance or calibration. Among the 33
+  profiles, beyond the table: highlights (10), saturation (8), parametric curve (up to 6), shadows (5), point curves
+  (4), HSL and calibration (1-2 each), exposure (1), and sharpening values (16), which the app ignores.
+- Adobe's own camera profiles for the a6700 are installed on the user's PC with Lightroom, for example
+  `C:/Program Files/Adobe/Adobe Lightroom CC/Resources/CameraProfiles/Adobe Standard/Sony ILCE-6700 Adobe Standard.dcp`.
 
 ## How it is built
 
@@ -111,6 +118,10 @@ description, the slider values, origin (imported or created in the app), dates. 
 name; cinematographer and director are read from the description when it follows the pattern above, and are
 editable in the app.
 
+Re-import **[call]**: a look is identified by the UUID inside its preset file. Importing the group again adds the
+new looks, refreshes those the user has not changed in the app, and leaves alone those changed in the app (the look
+model carries a "modified in app" flag), reporting what it did. Looks created in the app are never touched.
+
 ### Rendering pipeline
 
 1. **Decode** in a Web Worker with LibRaw: camera white balance, linear, 16 bit. Half size for everything on screen;
@@ -124,18 +135,28 @@ editable in the app.
    in eight colour bands, colour grading (shadows, midtones, highlights, global, blending, balance; the older
    split-toning fields map onto it), calibration (shadow tint; red, green, blue hue and saturation), look amount,
    grain (amount, size, roughness), vignette (amount, midpoint, feather, roundness), conversion to black and white.
+3b. **Base camera rendering [call]**: in Lightroom the RNI profile sits on top of Adobe's camera profile for the
+   a6700, not on LibRaw's own colour matrix; this is probably the largest single fidelity factor. The app therefore
+   lets the user import the "Adobe Standard" profile for the a6700 (a `.dcp` file, DNG camera profile format,
+   publicly documented) from their own Lightroom installation, the same way as the RNI files and with the same
+   rule: never in the repository. The pipeline uses its colour matrices, hue/saturation tables and tone curve.
+   Without it the app falls back to LibRaw's matrix and a generic tone curve and says so.
 4. **Layering**: a look is the film profile (its own sliders, then its table, scaled by the look amount) combined
    with the look's sliders. **[verify]** the exact order in which Lightroom combines the two layers; the builder
    determines it by comparison with reference exports (below).
 5. **Fidelity [verify]**: Adobe does not publish the maths of its sliders (highlights and shadows in particular are
    locally adaptive). The builder implements reasonable approximations, starting with the controls that carry the
    looks most (table, tone curves, exposure and contrast, HSL, colour grading, grain, vignette), and measures the
-   distance from Lightroom. Also to verify: the axis order of the table, and that codes 0 and 1 mean sRGB primaries
+   distance from Lightroom. By the end of stage 1 every control in the list above exists, at least as an
+   approximation, because all 36 looks use highlights, shadows and clarity; whether the result is good enough to
+   move on is the user's judgement by eye, helped by the comparison numbers. Also to verify: the axis order of the table, and that codes 0 and 1 mean sRGB primaries
    with sRGB gamma.
 6. **Reference comparison [call, to be confirmed by the user]**: the user exports from Lightroom, for the four
    sample ARW files, the unedited rendering and three or four looks as full-quality JPEGs into the git-ignored
    `samples/` folder. A script renders the same files with the app's pipeline and reports the colour difference
-   per image (proposed measure: mean and 95th percentile CIEDE2000 on a downscaled image). The number is a guide for
+   per image. Export settings: sRGB, quality 100, full size, no output sharpening, lens corrections off, detail
+   sharpening and noise reduction at zero; "unedited" means the Adobe Standard profile with all sliders at zero.
+   (Proposed measure: mean and 95th percentile CIEDE2000 on a downscaled image.) The number is a guide for
    development, not a pass/fail gate, and no threshold is fixed in advance.
 
 ### Export
@@ -147,8 +168,8 @@ otherwise to Downloads. **[call]** Copying the original EXIF data into the expor
 ### Screens (Italian interface)
 
 1. **Apri**: pick a photo; on first use, import profiles and looks.
-2. **Sala di proiezione**: the photo, the strip of looks rendered on it, the card of the selected look, a look
-   amount control, and compare-with-original by holding the photo.
+2. **Sala di proiezione**: the photo, the strip of looks rendered on it, the card of the selected look, an "Intensità"
+   control, and compare-with-original by holding the photo.
 3. **Banco di sviluppo**: film profile picker (all imported RNI profiles, grouped as RNI groups them), the controls
    in sections, "save as new look" and "update this look", with the card fields editable.
 4. **Fotogramma**: aspect ratio (original, 16:9, 1.85:1, 2.39:1, and others the builder finds useful), crop or
@@ -156,6 +177,10 @@ otherwise to Downloads. **[call]** Copying the original EXIF data into the expor
 
 The visual direction (how it looks, type, colour) is not decided. It is chosen with the user through mockups
 before the first screen is built, as was done for pawfolio (`../pawfolio/docs/design`).
+
+**Intensity [call]**: the "Intensità" control of the Sala scales the whole look, film profile amount and look
+sliders together, from 0 (base rendering) to 100 (the look as written), as Lightroom's preset amount does. The film
+profile's own amount (0 to 2 in the files) is a separate control that lives in the Banco.
 
 ## Stages
 
