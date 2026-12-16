@@ -45,10 +45,10 @@ const samplesPlugin = {
   configurePreviewServer: (server) => void server.middlewares.use(samplesMiddleware),
 }
 
-async function startServer() {
-  const inline = { root, mode: 'harness', logLevel: 'warn', plugins: [samplesPlugin] }
+async function startServer(plugins) {
+  const inline = { root, mode: 'harness', logLevel: 'warn', plugins: [samplesPlugin, ...plugins] }
   if (process.env.HARNESS_BUILD === '1') {
-    await build({ root, mode: 'harness', logLevel: 'warn' })
+    await build({ root, mode: 'harness', logLevel: 'warn', plugins })
     return preview({ ...inline, preview: { host: '127.0.0.1', port: 0 } })
   }
   const server = await createServer({ ...inline, server: { host: '127.0.0.1' } })
@@ -58,10 +58,11 @@ async function startServer() {
 
 /**
  * Starts the server and a browser, opens the harness page, waits for window.__harness and calls fn(page).
- * Everything is shut down afterwards, also when fn throws.
+ * Everything is shut down afterwards, also when fn throws. options.plugins: more Vite plugins (the comparison tool
+ * uses one to override tuning constants).
  */
-export async function withHarness(fn) {
-  const server = await startServer()
+export async function withHarness(fn, { plugins = [] } = {}) {
+  const server = await startServer(plugins)
   let browser
   try {
     browser = await chromium.launch()

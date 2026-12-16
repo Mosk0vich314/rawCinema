@@ -16,8 +16,10 @@ The web app now exists at the repository root (the earlier statement that there 
 
 - `npm run dev`, `npm test` (Vitest, jsdom), `npm run typecheck`, `npm run build` (`tsc -b && vite build`, writes
   `dist/` with `manifest.webmanifest` and `sw.js`), `npm run preview`.
-- `npm run test:gpu` (`node --test tests/gpu/`), `npm run compare` (`tools/compare/run.mjs`) and `npm run e2e`
-  (`tests/e2e/smoke.mjs`) are declared but their files arrive with later tasks of the stage 1 plan.
+- `npm run test:gpu` (`node --test tests/gpu/`) drives the engine in headless Chromium. `npm run compare`
+  (`tools/compare/run.mjs`) measures renders against the Lightroom reference exports in `samples/`; usage and results
+  in `docs/notes/2026-12-fidelity.md`. `npm run e2e` (`tests/e2e/smoke.mjs`) is declared but its file arrives with a
+  later task of the stage 1 plan.
 - Layout: `src/domain` (pure logic), `src/engine` (rendering; every constant approximating an Adobe slider lives in
   `src/engine/tuning.ts`), `src/data` (storage and import), `src/ui` (screens). `spikes/` is throwaway.
 - Vite `base` is `/rawCinema/`; `libraw-wasm` is excluded from `optimizeDeps` and workers use ES module format.
