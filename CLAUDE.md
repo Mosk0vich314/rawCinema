@@ -54,6 +54,18 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 - Proposed build order (Claude's proposal, not yet confirmed): engine, sala di proiezione, fotogramma, banco.
 - Sample ARW files for the spike live in `samples/` (git-ignored).
 
+## Decode spike on the PC (2026-12-16)
+
+`spikes/decode-arw` opens the four sample a6700 ARW files with `libraw-wasm` 1.6.0 in headless Chromium on this PC
+(serve the repository root with `python -m http.server 8765 --bind 127.0.0.1`, then
+`node run.mjs http://127.0.0.1:8765/spikes/decode-arw/index.html DSC01985.ARW`).
+
+- All four files decode (model read as "Sony ILCE-6700", 6240x4168).
+- It works without the cross-origin isolation headers, i.e. as GitHub Pages serves files, so that worry is closed.
+  `coi.html` (with `coi-serviceworker`) also works and turns isolation on, but is not required.
+- Times on the PC: half size about 0.5-0.7 s, full size about 1.1-1.9 s (bilinear) and 1.9-3.4 s (AHD).
+- Not measured yet: time and memory on the phone. That is the remaining gate for the web platform.
+
 ## Agreed order of work
 
 1. Finish the brainstorming (superpowers:brainstorming), starting from the open usage question in `HANDOFF.md`.
