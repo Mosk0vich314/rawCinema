@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -5,12 +6,16 @@ import { VitePWA } from 'vite-plugin-pwa'
 // GitHub Pages project site is served from /<repo>/.
 const base = '/rawCinema/'
 
+// Mode "harness" serves and builds gpu-harness.html, the page the GPU tests drive; its build goes to dist-harness
+// (never deployed) and has no service worker.
+const harness = (mode: string) => mode === 'harness'
+
 // https://vite.dev/config/
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   base,
   plugins: [
     react(),
-    VitePWA({
+    harness(mode) ? null : VitePWA({
       // Auto-update keeps the installed PWA in sync: Workbox content-hashes
       // every asset and swaps the service worker on each deploy.
       registerType: 'autoUpdate',
@@ -45,6 +50,9 @@ export default defineConfig({
       },
     }),
   ],
+  build: harness(mode)
+    ? { outDir: 'dist-harness', rollupOptions: { input: fileURLToPath(new URL('./gpu-harness.html', import.meta.url)) } }
+    : {},
   // libraw-wasm starts its own module worker and loads its .wasm relative to itself: Vite must not pre-bundle it.
   optimizeDeps: {
     exclude: ['libraw-wasm'],
@@ -59,4 +67,4 @@ export default defineConfig({
     // Real-file tests live next to the code but the GPU tests run under node:test, not here.
     exclude: ['**/node_modules/**', 'dist/**', 'spikes/**', 'tests/**'],
   },
-})
+}))

@@ -8,4 +8,5 @@ spikes/decode-arw/preview*.png
 *.dng
 node_modules/
 dist/
+dist-harness/
 .superpowers/

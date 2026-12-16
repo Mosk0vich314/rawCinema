@@ -1,0 +1,89 @@
+// Decodes a RAW file with LibRaw (libraw-wasm), which runs in its own Web Worker: linear 16-bit camera RGB with the
+// camera's white balance applied, demosaiced with AHD, rotated by the file's orientation.
+
+import LibRaw from 'libraw-wasm'
+import { neutralFromCamMul } from '../../domain/dcp/cameraTransform'
+import { cropFromMetadata, type Crop } from './orient'
+
+export type { Crop } from './orient'
+
+export interface RawImage {
+  width: number
+  height: number
+  /** RGB, 3 values per pixel, linear, camera colour space, white balance applied. */
+  data: Uint16Array
+  neutral: [number, number, number]
+  /** In this image's pixels, after orientation; the full frame when the camera gives none. */
+  crop: Crop
+  model: string
+  lens: string
+  iso: number
+}
+
+export class DecodeError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options)
+    this.name = 'DecodeError'
+  }
+}
+
+const SETTINGS = {
+  useCameraWb: true,
+  outputColor: 0, // raw camera colour space
+  outputBps: 16,
+  noAutoBright: true,
+  gamm: [1, 1] as [number, number], // linear
+  highlight: 0, // clip
+  userQual: 3, // AHD
+}
+
+export async function decodeRaw(bytes: ArrayBuffer, opts: { half: boolean }): Promise<RawImage> {
+  const raw = new LibRaw()
+  // The library never settles its promises when the worker itself fails (for example its script does not load),
+  // so the worker's error event rejects too. `worker` is not part of the typed API.
+  const worker = (raw as unknown as { worker?: Worker }).worker
+  const workerFailed = new Promise<never>((_, reject) => {
+    worker?.addEventListener('error', (e) => reject(new Error(`decoder worker failed: ${e.message || 'unknown error'}`)))
+  })
+  workerFailed.catch(() => {})
+  try {
+    return await Promise.race([decode(raw, bytes, opts.half), workerFailed])
+  } catch (e) {
+    if (e instanceof DecodeError) throw e
+    throw new DecodeError(`could not decode the RAW file: ${e instanceof Error ? e.message : String(e)}`, { cause: e })
+  } finally {
+    raw.dispose()
+  }
+}
+
+async function decode(raw: LibRaw, bytes: ArrayBuffer, half: boolean): Promise<RawImage> {
+  await raw.open(new Uint8Array(bytes), { ...SETTINGS, halfSize: half })
+  const meta = await raw.metadata(true)
+  // LibRaw's open() succeeds on files it cannot decode (a JPEG with EXIF, say) but finds no image size in them.
+  if (!meta || !(meta.width > 0 && meta.height > 0)) throw new DecodeError('not a RAW file LibRaw can decode')
+  const camMul = meta.color_data?.cam_mul
+  if (!camMul) throw new DecodeError('the file has no camera white balance')
+  const neutral = neutralFromCamMul(camMul)
+  const crop = cropFromMetadata(meta, half)
+
+  const img = await raw.imageData()
+  if (!img) throw new DecodeError('LibRaw returned no image')
+  if (img.colors !== 3 || img.bits !== 16 || !(img.data instanceof Uint16Array)) {
+    throw new DecodeError(`unexpected LibRaw output: ${img.colors} colours, ${img.bits} bits`)
+  }
+  if (img.data.length !== img.width * img.height * 3) throw new DecodeError('LibRaw image data has the wrong length')
+  if (crop.left + crop.width > img.width || crop.top + crop.height > img.height) {
+    throw new DecodeError(`camera crop ${JSON.stringify(crop)} lies outside the ${img.width}x${img.height} image`)
+  }
+
+  return {
+    width: img.width,
+    height: img.height,
+    data: img.data,
+    neutral,
+    crop,
+    model: `${meta.camera_make} ${meta.camera_model}`.trim(),
+    lens: meta.lens?.Lens || meta.lens?.makernotes?.Lens || '',
+    iso: meta.iso_speed,
+  }
+}
