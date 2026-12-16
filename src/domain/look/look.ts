@@ -28,8 +28,9 @@ export interface Look {
 type Card = Pick<Look, 'title' | 'year' | 'cinematographer' | 'director' | 'description'>
 
 const YEAR_TITLE = /^(\d{4}) · (.+)$/s
-// "Fotografia: A · Regia: B · Profilo base: C. free text"
-const CREDITS = /^Fotografia:\s*(.*?)\s*·\s*Regia:\s*(.*?)\s*·\s*Profilo base:\s*.*?\.(?:\s+(.*))?$/s
+// "Fotografia: A · Regia: B · Profilo base: C. free text"; the base-profile name ends at a period followed by
+// whitespace or at the end of the string (names may contain dots such as "v2.1"), and the free text is optional.
+const CREDITS = /^Fotografia:\s*(.*?)\s*·\s*Regia:\s*(.*?)\s*·\s*Profilo base:\s*.*?(?:\.(?:\s+(.*))?)?$/s
 
 /** Reads the card text the presets carry in their name and description. */
 export function parseCard(name: string, description: string): Card {

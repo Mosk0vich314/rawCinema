@@ -55,6 +55,18 @@ describe('parseCard', () => {
     expect(c.director).toBe('')
   })
 
+  it('accepts a base profile with no trailing period', () => {
+    const c = parseCard('1990 · T', 'Fotografia: A · Regia: B · Profilo base: RNI Finta')
+    expect(c).toMatchObject({ cinematographer: 'A', director: 'B', description: '' })
+  })
+
+  it('does not end the base profile name at a dot inside it', () => {
+    const c = parseCard('1990 · T', 'Fotografia: A · Regia: B · Profilo base: RNI Finta v2.1. Testo libero.')
+    expect(c).toMatchObject({ cinematographer: 'A', director: 'B', description: 'Testo libero.' })
+    const d = parseCard('1990 · T', 'Fotografia: A · Regia: B · Profilo base: RNI Finta v2.1')
+    expect(d).toMatchObject({ cinematographer: 'A', director: 'B', description: '' })
+  })
+
   it('accepts a card with no free text after the base profile', () => {
     const c = parseCard('1990 · T', 'Fotografia: A · Regia: B · Profilo base: RNI Finta.')
     expect(c).toMatchObject({ cinematographer: 'A', director: 'B', description: '' })
