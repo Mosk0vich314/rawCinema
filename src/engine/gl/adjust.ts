@@ -10,12 +10,20 @@ import {
   GRADE_BALANCE_SHIFT,
   GRADE_BLENDING_STOPS,
   GRADE_LUMINANCE_RANGE,
+  CLARITY_STRENGTH,
+  DEHAZE_SATURATION,
+  DEHAZE_STRENGTH,
   GRADE_TINT_STRENGTH,
+  HIGHLIGHTS_START,
+  HIGHLIGHTS_STOPS,
   HSL_HUE_RANGE_DEGREES,
   HSL_LUMINANCE_RANGE,
   HSL_SATURATION_GAIN,
   SATURATION_GAIN,
   SHADOW_TINT_STRENGTH,
+  SHADOWS_END,
+  SHADOWS_STOPS,
+  TEXTURE_STRENGTH,
   VIBRANCE_STRENGTH,
   WHITES_RANGE,
 } from '../tuning'
@@ -24,6 +32,17 @@ import {
 export const PROPHOTO_LUMA = [0.288, 0.7119, 0.0001] as const
 
 export interface AdjustUniforms {
+  /** Exposure change where the coarse map is 1 (highlights) or 0 (shadows). */
+  highlightsStops: number
+  shadowsStops: number
+  /** Coarse-map luminance where the highlights weight starts rising and where the shadows weight reaches 0. */
+  toneZones: [number, number]
+  /** Haze per unit of local luminance, positive to remove it, and the accompanying saturation change. */
+  dehaze: number
+  dehazeSaturation: number
+  /** Gains of the luminance detail above the coarse (clarity) and fine (texture) maps. */
+  clarity: number
+  texture: number
   /** Encoded black and white points. */
   levels: [number, number]
   contrastExponent: number
@@ -49,6 +68,13 @@ export function adjustUniforms(p: LayerParams, srgbToProPhoto: readonly number[]
   const gradeActive = zones.some(([, sat, lum]) => sat !== 0 || lum !== 0)
   const hslActive = p.hsl.some((v) => v !== 0)
   return {
+    highlightsStops: HIGHLIGHTS_STOPS * p.highlights,
+    shadowsStops: SHADOWS_STOPS * p.shadows,
+    toneZones: [HIGHLIGHTS_START, SHADOWS_END],
+    dehaze: DEHAZE_STRENGTH * p.dehaze,
+    dehazeSaturation: DEHAZE_SATURATION * p.dehaze,
+    clarity: CLARITY_STRENGTH * p.clarity,
+    texture: TEXTURE_STRENGTH * p.texture,
     levels: [-BLACKS_RANGE * p.blacks, 1 - WHITES_RANGE * p.whites],
     contrastExponent: 2 ** (CONTRAST_STOPS * p.contrast),
     curves: !isIdentityCurve(p.curveLut),
@@ -70,6 +96,11 @@ export function adjustUniforms(p: LayerParams, srgbToProPhoto: readonly number[]
       : null,
     grayscale: p.grayscale,
   }
+}
+
+/** True when the layer has a control that reads the blurred luminance maps. */
+export function usesLocalMaps(p: LayerParams): boolean {
+  return p.highlights !== 0 || p.shadows !== 0 || p.dehaze !== 0 || p.clarity !== 0 || p.texture !== 0
 }
 
 function isIdentityCurve(lut: Float32Array): boolean {

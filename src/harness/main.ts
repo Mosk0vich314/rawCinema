@@ -56,6 +56,23 @@ export interface PatchSpec {
   pixels: number[][]
 }
 
+/** A whole synthetic image rendered through layers; see renderImage. */
+export interface ImageSpec {
+  width: number
+  height: number
+  /** Linear camera RGB, 3 little-endian uint16 values per pixel (65535 = clip), base64. */
+  data: string
+  crop?: { left: number; top: number; width: number; height: number }
+  camera?: 'identity'
+  /** Default true. */
+  baseCurve?: boolean
+  layers?: LayerSpec[]
+  /** Grain seed, default 1. */
+  seed?: number
+  /** Areas to render, in image pixels, each at its own size. */
+  views: { x: number; y: number; width: number; height: number }[]
+}
+
 export interface SampleOptions {
   camera?: 'identity'
   exposure?: number
@@ -108,10 +125,21 @@ function layerOf({ settings, curveLut, hsl, grade, calibration, grain, vignette,
   }
 }
 
-function recipeOf(spec: { exposure?: number; baseCurve?: boolean; layers?: LayerSpec[] }): RenderRecipe {
+function recipeOf(spec: { exposure?: number; baseCurve?: boolean; layers?: LayerSpec[]; seed?: number }): RenderRecipe {
   const layers = (spec.layers ?? []).map(layerOf)
   if (spec.exposure) layers.push(layerOf({ exposure: spec.exposure }))
-  return { layers, table: null, tablePosition: 'afterLayers', seed: 1, baseCurveEnabled: spec.baseCurve ?? true }
+  return { layers, table: null, tablePosition: 'afterLayers', seed: spec.seed ?? 1, baseCurveEnabled: spec.baseCurve ?? true }
+}
+
+function fromBase64(b64: string): Uint8Array {
+  const binary = atob(b64)
+  return Uint8Array.from(binary, (ch) => ch.charCodeAt(0))
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
+  return btoa(binary)
 }
 
 function patchImage(pixels: number[][]) {
@@ -133,10 +161,7 @@ async function toPngBase64(rgba: Uint8Array, width: number, height: number): Pro
   if (!context) throw new Error('no 2D canvas')
   context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer), width, height), 0, 0)
   const blob = await canvas.convertToBlob({ type: 'image/png' })
-  const bytes = new Uint8Array(await blob.arrayBuffer())
-  let binary = ''
-  for (let i = 0; i < bytes.length; i += 0x8000) binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000))
-  return btoa(binary)
+  return toBase64(new Uint8Array(await blob.arrayBuffer()))
 }
 
 const harness = {
@@ -158,6 +183,24 @@ const harness = {
     patchRenderer.setRecipe(recipeOf(spec))
     patchRenderer.render()
     return triples(patchRenderer.readPixels())
+  },
+
+  /** Renders a whole synthetic image once per view (each at its own size); RGBA of each view, base64. */
+  async renderImage(spec: ImageSpec): Promise<string[]> {
+    const bytes = fromBase64(spec.data)
+    const data = new Uint16Array(bytes.buffer, 0, bytes.length / 2)
+    const renderer = createRenderer(document.createElement('canvas'))
+    try {
+      renderer.setImage({ width: spec.width, height: spec.height, data, crop: spec.crop })
+      renderer.setCamera(await cameraFor(spec.camera, PATCH_NEUTRAL))
+      renderer.setRecipe(recipeOf(spec))
+      return spec.views.map((v) => {
+        renderer.render({ ...v, outWidth: v.width, outHeight: v.height })
+        return toBase64(renderer.readPixels())
+      })
+    } finally {
+      renderer.destroy()
+    }
   },
 
   /** Decodes /samples/<name> at half size and renders the camera's framing; png is base64. */

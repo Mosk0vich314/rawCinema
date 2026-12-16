@@ -1,12 +1,28 @@
 #version 300 es
-// Adjust pass: the global controls of one settings layer, on base-curved linear ProPhoto read from the previous pass.
-// The controls work on ProPhoto encoded with the sRGB transfer curve, in this order: whites and blacks (levels),
-// contrast, tone curves, calibration, HSL, vibrance and saturation, colour grading, grayscale. Each step is skipped
-// when its control is neutral, so a neutral layer changes nothing. Formulas approximate Lightroom's; see adjust.ts.
+// Adjust pass: the controls of one settings layer, on base-curved linear ProPhoto read from the previous pass. First the
+// local controls, which read two blurred luminance maps of the base pass (encoded luminance, sampled at the pixel's
+// whole-image position so that any view or tile gives the same result): highlights and shadows as exposure changes on
+// linear values weighted by the coarse map, then, encoded with the sRGB transfer curve, dehaze (coarse map), clarity
+// (detail above the coarse map) and texture (detail above the fine map). Then the global controls on encoded ProPhoto,
+// in this order: whites and blacks (levels), contrast, tone curves, calibration, HSL, vibrance and saturation, colour
+// grading, grayscale. Each step is skipped when its control is neutral, so a neutral layer changes nothing. Formulas
+// approximate Lightroom's; see adjust.ts.
 precision highp float;
 precision highp int;
 
 uniform sampler2D u_input;           // linear ProPhoto
+uniform vec4 u_view;                 // x, y, width, height of the rendered area, in image pixels
+uniform vec2 u_outSize;
+uniform vec2 u_imageSize;
+uniform sampler2D u_fineMap;         // R16F, linear filtering: blurred encoded luminance of the whole image
+uniform sampler2D u_coarseMap;
+uniform float u_highlightsStops;
+uniform float u_shadowsStops;
+uniform vec2 u_toneZones;            // highlights weight starts, shadows weight ends (coarse-map luminance)
+uniform float u_dehaze;
+uniform float u_dehazeSaturation;
+uniform float u_clarity;
+uniform float u_texture;
 uniform vec2 u_levels;               // encoded black and white points
 uniform float u_contrastExponent;
 uniform bool u_curvesEnabled;
@@ -148,8 +164,34 @@ vec3 grade(vec3 c) {
   return c + shift.xyz + shift.w;
 }
 
+// Removes (dehaze > 0) or adds a veil proportional to the local luminance, then scales saturation.
+vec3 dehaze(vec3 c, float local) {
+  float veil = u_dehaze * local;
+  c = veil > 0.0 ? (c - veil) / (1.0 - veil) : c * (1.0 + veil) - veil;
+  float luma = dot(c, LUMA);
+  return clamp(luma + (c - luma) * (1.0 + u_dehazeSaturation), 0.0, 1.0);
+}
+
+// Adds the luminance detail above a local mean, times gain, to every channel.
+vec3 detail(vec3 c, float local, float gain) {
+  return clamp(c + gain * (dot(c, LUMA) - local), 0.0, 1.0);
+}
+
 void main() {
-  vec3 c = encodeSrgb(clamp(texelFetch(u_input, ivec2(gl_FragCoord.xy), 0).rgb, 0.0, 1.0));
+  vec3 linear = clamp(texelFetch(u_input, ivec2(gl_FragCoord.xy), 0).rgb, 0.0, 1.0);
+  vec2 uv = (u_view.xy + gl_FragCoord.xy / u_outSize * u_view.zw) / u_imageSize;
+  if (u_highlightsStops != 0.0 || u_shadowsStops != 0.0) {
+    float local = texture(u_coarseMap, uv).r;
+    float stops = u_highlightsStops * smoothstep(u_toneZones.x, 1.0, local) + u_shadowsStops * (1.0 - smoothstep(0.0, u_toneZones.y, local));
+    linear = clamp(linear * exp2(stops), 0.0, 1.0);
+  }
+  vec3 c = encodeSrgb(linear);
+  if (u_dehaze != 0.0) c = dehaze(c, texture(u_coarseMap, uv).r);
+  if (u_clarity != 0.0) {
+    float l = clamp(dot(c, LUMA), 0.0, 1.0);
+    c = detail(c, texture(u_coarseMap, uv).r, u_clarity * 4.0 * l * (1.0 - l));
+  }
+  if (u_texture != 0.0) c = detail(c, texture(u_fineMap, uv).r, u_texture);
 
   if (u_levels != vec2(0.0, 1.0)) c = clamp((c - u_levels.x) / (u_levels.y - u_levels.x), 0.0, 1.0);
   if (u_contrastExponent != 1.0) c = toneContrast(c);

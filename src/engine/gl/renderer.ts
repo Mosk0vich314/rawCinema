@@ -1,14 +1,19 @@
 // WebGL2 renderer. Passes: "base" into an RGBA16F target (camera profile, the summed exposure of the layers, look
 // table, hue-preserving base tone curve, giving base-curved linear ProPhoto), one "adjust" pass per settings layer
-// (global controls; RGBA16F targets used in turn) and "output" (ProPhoto to sRGB, clip, sRGB encoding, into an RGBA8
-// target that readPixels reads and that is copied to the canvas). Textures and programs persist across renders and are
-// all rebuilt when a lost context is restored.
+// (local and global controls; RGBA16F targets used in turn) and "finish" (vignette, ProPhoto to sRGB, clip, sRGB
+// encoding, grain, into an RGBA8 target that readPixels reads and that is copied to the canvas). The local controls
+// read two blurred luminance maps of the whole image's base pass ("blur" passes), small by design (long edge at most
+// FINE_MAP_LONG_EDGE and COARSE_MAP_LONG_EDGE) and rebuilt only when the base pass changes. Every effect that looks
+// beyond its own pixel works in whole-image coordinates, so a view of part of the image (a tile) matches the same area
+// of a whole render. Textures and programs persist across renders and are all rebuilt when a lost context is restored.
 
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import { CURVE_SIZE, type RenderRecipe } from '../../domain/recipe/layer'
 import { BASE_CURVE_TABLE } from '../baseCurve'
-import { EXPOSURE_STOPS_PER_UNIT } from '../tuning'
-import { adjustUniforms } from './adjust'
+import type { Crop } from '../decode/orient'
+import { COARSE_BLUR_RADIUS, COARSE_MAP_LONG_EDGE, EXPOSURE_STOPS_PER_UNIT, FINE_BLUR_RADIUS, FINE_MAP_LONG_EDGE } from '../tuning'
+import { adjustUniforms, usesLocalMaps } from './adjust'
+import { finishUniforms } from './finish'
 import {
   compileProgram,
   createRenderTarget,
@@ -19,8 +24,9 @@ import {
 } from './glutil'
 import adjustFragment from './shaders/adjust.frag.glsl?raw'
 import baseFragment from './shaders/base.frag.glsl?raw'
+import blurFragment from './shaders/blur.frag.glsl?raw'
+import finishFragment from './shaders/finish.frag.glsl?raw'
 import fullscreenVertex from './shaders/fullscreen.vert.glsl?raw'
-import outputFragment from './shaders/output.frag.glsl?raw'
 
 /** WebGL2 or EXT_color_buffer_float is missing. */
 export class RendererUnavailable extends Error {
@@ -41,9 +47,17 @@ export interface RenderView {
   outHeight: number
 }
 
-export interface Renderer {
+export interface SourceImage {
+  width: number
+  height: number
   /** Camera-space linear RGB, white balance applied, 3 values per pixel, 65535 = clip. */
-  setImage(img: { width: number; height: number; data: Uint16Array }): void
+  data: Uint16Array
+  /** The framing, in image pixels, on which the vignette is centred; the whole image by default. */
+  crop?: Crop
+}
+
+export interface Renderer {
+  setImage(img: SourceImage): void
   /** null: identity matrix and no hue/saturation map (approximate colours). */
   setCamera(t: CameraTransform | null): void
   setRecipe(r: RenderRecipe): void
@@ -86,6 +100,18 @@ const BASE_UNIFORMS = [
 ] as const
 const ADJUST_UNIFORMS = [
   'u_input',
+  'u_view',
+  'u_outSize',
+  'u_imageSize',
+  'u_fineMap',
+  'u_coarseMap',
+  'u_highlightsStops',
+  'u_shadowsStops',
+  'u_toneZones',
+  'u_dehaze',
+  'u_dehazeSaturation',
+  'u_clarity',
+  'u_texture',
   'u_levels',
   'u_contrastExponent',
   'u_curvesEnabled',
@@ -105,10 +131,23 @@ const ADJUST_UNIFORMS = [
   'u_gradeExponent',
   'u_grayscale',
 ] as const
-const OUTPUT_UNIFORMS = ['u_input', 'u_proPhotoToSrgb'] as const
+const BLUR_UNIFORMS = ['u_input', 'u_luma', 'u_outSize', 'u_step', 'u_sigma', 'u_radius'] as const
+const FINISH_UNIFORMS = [
+  'u_input',
+  'u_proPhotoToSrgb',
+  'u_view',
+  'u_outSize',
+  'u_crop',
+  'u_vignetteStops',
+  'u_vignetteShape',
+  'u_grainAmount',
+  'u_grainCell',
+  'u_grainRoughness',
+  'u_seed',
+] as const
 
 /** Texture units, one per sampler so that samplers of different types never share a unit. */
-const UNIT = { source: 0, hueSat: 1, look: 2, baseCurve: 3, input: 4, curves: 5 } as const
+const UNIT = { source: 0, hueSat: 1, look: 2, baseCurve: 3, input: 4, curves: 5, fineMap: 6, coarseMap: 7 } as const
 
 const NEUTRAL_RECIPE: RenderRecipe = { layers: [], table: null, tablePosition: 'afterLayers', seed: 1, baseCurveEnabled: true }
 
@@ -117,8 +156,10 @@ interface Resources {
   base: Record<(typeof BASE_UNIFORMS)[number], WebGLUniformLocation | null>
   adjustProgram: WebGLProgram
   adjust: Record<(typeof ADJUST_UNIFORMS)[number], WebGLUniformLocation | null>
-  outputProgram: WebGLProgram
-  output: Record<(typeof OUTPUT_UNIFORMS)[number], WebGLUniformLocation | null>
+  blurProgram: WebGLProgram
+  blur: Record<(typeof BLUR_UNIFORMS)[number], WebGLUniformLocation | null>
+  finishProgram: WebGLProgram
+  finish: Record<(typeof FINISH_UNIFORMS)[number], WebGLUniformLocation | null>
   vao: WebGLVertexArrayObject
   baseCurve: WebGLTexture
   source: WebGLTexture | null
@@ -130,9 +171,23 @@ interface Resources {
   /** Second linear target: the adjust passes alternate between it and baseTarget. */
   adjustTarget: RenderTarget | null
   outputTarget: RenderTarget | null
+  /** Blurred encoded luminance of the whole image's base pass (R16F, linear filtering), built when a layer needs them. */
+  fineMap: RenderTarget | null
+  coarseMap: RenderTarget | null
+  /** The base-pass state the maps were built from; null when there are none. */
+  mapsKey: string | null
 }
 
 type AnyCanvas = HTMLCanvasElement | OffscreenCanvas
+
+/** An area of the image in image pixels. */
+type Area = Pick<RenderView, 'x' | 'y' | 'width' | 'height'>
+
+/** Size of a map whose long edge is at most longEdge pixels, never larger than the image. */
+function mapSize(img: { width: number; height: number }, longEdge: number): [number, number] {
+  const scale = Math.min(1, longEdge / Math.max(img.width, img.height))
+  return [Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale))]
+}
 
 export function createRenderer(canvas: AnyCanvas): Renderer {
   const gl = (canvas as HTMLCanvasElement).getContext('webgl2', {
@@ -146,7 +201,9 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
   if (!gl) throw new RendererUnavailable('WebGL2 is not available')
   if (!gl.getExtension('EXT_color_buffer_float')) throw new RendererUnavailable('EXT_color_buffer_float is not available')
 
-  let image: { width: number; height: number; data: Uint16Array } | null = null
+  let image: (SourceImage & { crop: Crop }) | null = null
+  /** Counts setImage and setCamera calls: the blurred maps depend on both. */
+  let generation = 0
   let camera: CameraTransform | null = null
   let recipe: RenderRecipe = NEUTRAL_RECIPE
   let resources: Resources | null = null
@@ -158,7 +215,8 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     gl!.getExtension('EXT_color_buffer_float')
     const baseProgram = compileProgram(gl!, fullscreenVertex, baseFragment)
     const adjustProgram = compileProgram(gl!, fullscreenVertex, adjustFragment)
-    const outputProgram = compileProgram(gl!, fullscreenVertex, outputFragment)
+    const blurProgram = compileProgram(gl!, fullscreenVertex, blurFragment)
+    const finishProgram = compileProgram(gl!, fullscreenVertex, finishFragment)
     const curve = createTexture(gl!, gl!.TEXTURE_2D)
     gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R32F, BASE_CURVE_TABLE.length, 1, 0, gl!.RED, gl!.FLOAT, BASE_CURVE_TABLE)
     const built: Resources = {
@@ -166,8 +224,10 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       base: uniformLocations(gl!, baseProgram, BASE_UNIFORMS),
       adjustProgram,
       adjust: uniformLocations(gl!, adjustProgram, ADJUST_UNIFORMS),
-      outputProgram,
-      output: uniformLocations(gl!, outputProgram, OUTPUT_UNIFORMS),
+      blurProgram,
+      blur: uniformLocations(gl!, blurProgram, BLUR_UNIFORMS),
+      finishProgram,
+      finish: uniformLocations(gl!, finishProgram, FINISH_UNIFORMS),
       vao: gl!.createVertexArray(),
       baseCurve: curve,
       source: null,
@@ -177,6 +237,9 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       baseTarget: null,
       adjustTarget: null,
       outputTarget: null,
+      fineMap: null,
+      coarseMap: null,
+      mapsKey: null,
     }
     resources = built
     uploadImage()
@@ -234,15 +297,127 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     return { base: r.baseTarget!, adjust: r.adjustTarget!, output: r.outputTarget! }
   }
 
-  /** One adjust pass: layer `index` of the recipe, from one linear target into the other. */
-  function drawAdjust(index: number, from: RenderTarget, to: RenderTarget): void {
+  /** Exposure of the base pass in stops: the layers' summed exposure and the camera profile's offset. */
+  function baseExposure(): number {
+    const exposure = recipe.layers.reduce((sum, layer) => sum + layer.exposure, 0)
+    return EXPOSURE_STOPS_PER_UNIT * exposure + (camera?.baselineExposureOffset ?? 0)
+  }
+
+  /** The base pass of an area of the image (image pixels) into a target, at the target's size. */
+  function drawBase(area: Area, to: RenderTarget): void {
+    const r = resources!
+    const b = r.base
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, to.framebuffer)
+    gl!.viewport(0, 0, to.width, to.height)
+    gl!.useProgram(r.baseProgram)
+    bind(UNIT.source, gl!.TEXTURE_2D, r.source, b.u_source)
+    bind(UNIT.hueSat, gl!.TEXTURE_3D, r.hueSat, b.u_hueSat)
+    bind(UNIT.look, gl!.TEXTURE_3D, r.look, b.u_look)
+    bind(UNIT.baseCurve, gl!.TEXTURE_2D, r.baseCurve, b.u_baseCurve)
+    gl!.uniform4f(b.u_view, area.x, area.y, area.width, area.height)
+    gl!.uniform2f(b.u_outSize, to.width, to.height)
+    gl!.uniformMatrix3fv(b.u_cameraToProPhoto, true, camera?.cameraToProPhoto ?? IDENTITY)
+    gl!.uniform1i(b.u_hueSatEnabled, r.hueSat ? 1 : 0)
+    gl!.uniform3i(b.u_hueSatDims, ...(camera?.hueSatDims ?? [1, 1, 1]))
+    gl!.uniform1f(b.u_exposureGain, 2 ** baseExposure())
+    gl!.uniform1i(b.u_lookEnabled, r.look ? 1 : 0)
+    gl!.uniform3i(b.u_lookDims, ...(camera?.lookTableDims ?? [1, 1, 1]))
+    gl!.uniform1i(b.u_baseCurveEnabled, recipe.baseCurveEnabled ? 1 : 0)
+    gl!.drawArrays(gl!.TRIANGLES, 0, 3)
+  }
+
+  function deleteMaps(): void {
+    if (!resources) return
+    deleteRenderTarget(gl!, resources.fineMap)
+    deleteRenderTarget(gl!, resources.coarseMap)
+    resources.fineMap = null
+    resources.coarseMap = null
+    resources.mapsKey = null
+  }
+
+  /**
+   * Builds the blurred luminance maps unless those of the current base pass exist: the base pass of the whole image at
+   * the fine map's size, blurred horizontally (turning colour into encoded luminance) and vertically; the coarse map
+   * blurs the fine map again at its own size. Intermediate targets are freed at once.
+   */
+  function ensureMaps(): void {
+    const r = resources!
+    const img = image!
+    const key = `${generation}|${baseExposure()}|${recipe.baseCurveEnabled}`
+    if (r.mapsKey === key) return
+    deleteMaps()
+    const [fineWidth, fineHeight] = mapSize(img, FINE_MAP_LONG_EDGE)
+    const [coarseWidth, coarseHeight] = mapSize(img, COARSE_MAP_LONG_EDGE)
+    const fineSigma = FINE_BLUR_RADIUS * Math.max(fineWidth, fineHeight)
+    const coarseSigma = COARSE_BLUR_RADIUS * Math.max(coarseWidth, coarseHeight)
+
+    const colour = filteredTarget(fineWidth, fineHeight, gl!.RGBA16F)
+    drawBase({ x: 0, y: 0, width: img.width, height: img.height }, colour)
+    const fineRows = filteredTarget(fineWidth, fineHeight, gl!.R16F)
+    drawBlur(colour, fineRows, true, fineSigma, true)
+    deleteRenderTarget(gl!, colour)
+    const fine = filteredTarget(fineWidth, fineHeight, gl!.R16F)
+    drawBlur(fineRows, fine, false, fineSigma, false)
+    deleteRenderTarget(gl!, fineRows)
+
+    const coarseRows = filteredTarget(coarseWidth, coarseHeight, gl!.R16F)
+    drawBlur(fine, coarseRows, true, coarseSigma, false)
+    const coarse = filteredTarget(coarseWidth, coarseHeight, gl!.R16F)
+    drawBlur(coarseRows, coarse, false, coarseSigma, false)
+    deleteRenderTarget(gl!, coarseRows)
+
+    r.fineMap = fine
+    r.coarseMap = coarse
+    r.mapsKey = key
+  }
+
+  /** A render target sampled with linear filtering. */
+  function filteredTarget(width: number, height: number, format: number): RenderTarget {
+    const target = createRenderTarget(gl!, width, height, format)
+    gl!.bindTexture(gl!.TEXTURE_2D, target.texture)
+    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MIN_FILTER, gl!.LINEAR)
+    gl!.texParameteri(gl!.TEXTURE_2D, gl!.TEXTURE_MAG_FILTER, gl!.LINEAR)
+    return target
+  }
+
+  /** One direction of the Gaussian blur, sigma in pixels of the target. */
+  function drawBlur(from: RenderTarget, to: RenderTarget, horizontal: boolean, sigma: number, luma: boolean): void {
+    const r = resources!
+    const b = r.blur
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, to.framebuffer)
+    gl!.viewport(0, 0, to.width, to.height)
+    gl!.useProgram(r.blurProgram)
+    bind(UNIT.input, gl!.TEXTURE_2D, from.texture, b.u_input)
+    gl!.uniform1i(b.u_luma, luma ? 1 : 0)
+    gl!.uniform2f(b.u_outSize, to.width, to.height)
+    gl!.uniform2f(b.u_step, horizontal ? 1 / to.width : 0, horizontal ? 0 : 1 / to.height)
+    gl!.uniform1f(b.u_sigma, sigma)
+    gl!.uniform1i(b.u_radius, Math.ceil(3 * sigma))
+    gl!.drawArrays(gl!.TRIANGLES, 0, 3)
+  }
+
+  /** One adjust pass: layer `index` of the recipe, from one linear target into the other; area as in drawBase. */
+  function drawAdjust(index: number, area: Area, from: RenderTarget, to: RenderTarget): void {
     const r = resources!
     const a = r.adjust
     const u = adjustUniforms(recipe.layers[index], SRGB_TO_PROPHOTO)
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, to.framebuffer)
+    gl!.viewport(0, 0, to.width, to.height)
     gl!.useProgram(r.adjustProgram)
     bind(UNIT.input, gl!.TEXTURE_2D, from.texture, a.u_input)
     bind(UNIT.curves, gl!.TEXTURE_2D, r.curves, a.u_curves)
+    bind(UNIT.fineMap, gl!.TEXTURE_2D, r.fineMap?.texture ?? null, a.u_fineMap)
+    bind(UNIT.coarseMap, gl!.TEXTURE_2D, r.coarseMap?.texture ?? null, a.u_coarseMap)
+    gl!.uniform4f(a.u_view, area.x, area.y, area.width, area.height)
+    gl!.uniform2f(a.u_outSize, to.width, to.height)
+    gl!.uniform2f(a.u_imageSize, image!.width, image!.height)
+    gl!.uniform1f(a.u_highlightsStops, u.highlightsStops)
+    gl!.uniform1f(a.u_shadowsStops, u.shadowsStops)
+    gl!.uniform2f(a.u_toneZones, ...u.toneZones)
+    gl!.uniform1f(a.u_dehaze, u.dehaze)
+    gl!.uniform1f(a.u_dehazeSaturation, u.dehazeSaturation)
+    gl!.uniform1f(a.u_clarity, u.clarity)
+    gl!.uniform1f(a.u_texture, u.texture)
     gl!.uniform2f(a.u_levels, ...u.levels)
     gl!.uniform1f(a.u_contrastExponent, u.contrastExponent)
     gl!.uniform1i(a.u_curvesEnabled, u.curves ? 1 : 0)
@@ -263,6 +438,29 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     gl!.drawArrays(gl!.TRIANGLES, 0, 3)
   }
 
+  /** The finish pass (vignette, sRGB output, grain) from the last linear target into the RGBA8 output. */
+  function drawFinish(area: Area, from: RenderTarget, to: RenderTarget): void {
+    const r = resources!
+    const f = r.finish
+    const img = image!
+    const u = finishUniforms(recipe.layers, Math.max(img.width, img.height))
+    gl!.bindFramebuffer(gl!.FRAMEBUFFER, to.framebuffer)
+    gl!.viewport(0, 0, to.width, to.height)
+    gl!.useProgram(r.finishProgram)
+    bind(UNIT.input, gl!.TEXTURE_2D, from.texture, f.u_input)
+    gl!.uniformMatrix3fv(f.u_proPhotoToSrgb, true, PROPHOTO_TO_SRGB)
+    gl!.uniform4f(f.u_view, area.x, area.y, area.width, area.height)
+    gl!.uniform2f(f.u_outSize, to.width, to.height)
+    gl!.uniform4f(f.u_crop, img.crop.left, img.crop.top, img.crop.width, img.crop.height)
+    gl!.uniform1f(f.u_vignetteStops, u.vignetteStops)
+    gl!.uniform4f(f.u_vignetteShape, ...u.vignetteShape)
+    gl!.uniform1f(f.u_grainAmount, u.grainAmount)
+    gl!.uniform1f(f.u_grainCell, u.grainCell)
+    gl!.uniform1f(f.u_grainRoughness, u.grainRoughness)
+    gl!.uniform1ui(f.u_seed, recipe.seed >>> 0)
+    gl!.drawArrays(gl!.TRIANGLES, 0, 3)
+  }
+
   const onLost = (e: Event) => {
     e.preventDefault() // without this the browser never restores the context
     resources = null
@@ -280,12 +478,20 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       if (img.data.length !== img.width * img.height * 3) throw new Error('image data has the wrong length')
       const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
       if (img.width > max || img.height > max) throw new Error(`image ${img.width}x${img.height} exceeds the GPU limit of ${max}`)
-      image = img
+      const crop = img.crop ?? { left: 0, top: 0, width: img.width, height: img.height }
+      if (crop.width <= 0 || crop.height <= 0 || crop.left < 0 || crop.top < 0 || crop.left + crop.width > img.width || crop.top + crop.height > img.height) {
+        throw new Error(`crop ${JSON.stringify(crop)} lies outside the ${img.width}x${img.height} image`)
+      }
+      image = { ...img, crop }
+      generation++
+      deleteMaps()
       uploadImage()
     },
 
     setCamera(t) {
       camera = t
+      generation++
+      deleteMaps()
       uploadCamera()
     },
 
@@ -302,42 +508,19 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       if (!image) throw new Error('render() before setImage()')
       if (!resources) return // context lost: onContextRestored tells the caller when to render again
       const v = view ?? { x: 0, y: 0, width: image.width, height: image.height, outWidth: image.width, outHeight: image.height }
-      const { base, adjust, output } = targets(v.outWidth, v.outHeight)
       const r = resources
       gl.bindVertexArray(r.vao)
-      gl.viewport(0, 0, v.outWidth, v.outHeight)
+      if (recipe.layers.some(usesLocalMaps)) ensureMaps()
+      const { base, adjust, output } = targets(v.outWidth, v.outHeight)
 
-      gl.bindFramebuffer(gl.FRAMEBUFFER, base.framebuffer)
-      gl.useProgram(r.baseProgram)
-      bind(UNIT.source, gl.TEXTURE_2D, r.source, r.base.u_source)
-      bind(UNIT.hueSat, gl.TEXTURE_3D, r.hueSat, r.base.u_hueSat)
-      bind(UNIT.look, gl.TEXTURE_3D, r.look, r.base.u_look)
-      bind(UNIT.baseCurve, gl.TEXTURE_2D, r.baseCurve, r.base.u_baseCurve)
-      gl.uniform4f(r.base.u_view, v.x, v.y, v.width, v.height)
-      gl.uniform2f(r.base.u_outSize, v.outWidth, v.outHeight)
-      gl.uniformMatrix3fv(r.base.u_cameraToProPhoto, true, camera?.cameraToProPhoto ?? IDENTITY)
-      gl.uniform1i(r.base.u_hueSatEnabled, r.hueSat ? 1 : 0)
-      gl.uniform3i(r.base.u_hueSatDims, ...(camera?.hueSatDims ?? [1, 1, 1]))
-      const exposure = recipe.layers.reduce((sum, layer) => sum + layer.exposure, 0)
-      const ev = EXPOSURE_STOPS_PER_UNIT * exposure + (camera?.baselineExposureOffset ?? 0)
-      gl.uniform1f(r.base.u_exposureGain, 2 ** ev)
-      gl.uniform1i(r.base.u_lookEnabled, r.look ? 1 : 0)
-      gl.uniform3i(r.base.u_lookDims, ...(camera?.lookTableDims ?? [1, 1, 1]))
-      gl.uniform1i(r.base.u_baseCurveEnabled, recipe.baseCurveEnabled ? 1 : 0)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
-
+      drawBase(v, base)
       let linear = base
       recipe.layers.forEach((_, i) => {
         const next = linear === base ? adjust : base
-        drawAdjust(i, linear, next)
+        drawAdjust(i, v, linear, next)
         linear = next
       })
-
-      gl.bindFramebuffer(gl.FRAMEBUFFER, output.framebuffer)
-      gl.useProgram(r.outputProgram)
-      bind(UNIT.input, gl.TEXTURE_2D, linear.texture, r.output.u_input)
-      gl.uniformMatrix3fv(r.output.u_proPhotoToSrgb, true, PROPHOTO_TO_SRGB)
-      gl.drawArrays(gl.TRIANGLES, 0, 3)
+      drawFinish(v, linear, output)
 
       // Targets hold the top row at y = 0; the canvas has it at the top, so the copy flips vertically.
       if (canvas.width !== v.outWidth) canvas.width = v.outWidth
@@ -372,12 +555,15 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       if (!r) return
       gl.deleteProgram(r.baseProgram)
       gl.deleteProgram(r.adjustProgram)
-      gl.deleteProgram(r.outputProgram)
+      gl.deleteProgram(r.blurProgram)
+      gl.deleteProgram(r.finishProgram)
       gl.deleteVertexArray(r.vao)
       for (const t of [r.baseCurve, r.source, r.hueSat, r.look, r.curves]) gl.deleteTexture(t)
       deleteRenderTarget(gl, r.baseTarget)
       deleteRenderTarget(gl, r.adjustTarget)
       deleteRenderTarget(gl, r.outputTarget)
+      deleteRenderTarget(gl, r.fineMap)
+      deleteRenderTarget(gl, r.coarseMap)
     },
   }
 
