@@ -33,8 +33,13 @@ one person, not for distribution, and it is not meant to replace or imitate Ligh
 - A photo library or catalogue, ratings, albums, sync between devices. **[call]**
 - Working on a whole outing at once (grid, batch apply, batch export). The user was offered this and did not pick
   it. **[user]**
-- Local adjustments (brushes, masks), healing, lens corrections, noise reduction and sharpening controls, geometry
-  tools beyond the export crop. **[call]**
+- Local adjustments (brushes, masks), healing, noise reduction and sharpening controls, geometry tools beyond the
+  export crop. **[call]**
+- **Lens corrections: a deliberate renunciation, accepted by the user on 2026-12-16.** Lightroom and the camera
+  apply the lens's distortion, vignetting and chromatic-aberration corrections automatically; LibRaw does not, so
+  photos in the app may look slightly warped or darker in the corners than in Lightroom. Agreed plan: accept it in
+  stage 1, look at the real effect with the user's lenses, and add the correction later only if it bothers them.
+  **[user]**
 - Remembering the edit of each photo between sessions. An edit lives until the photo is closed; what persists is
   the look collection. **[call]**
 - Reading the phone's own DNG files. LibRaw can do it, so it stays possible later, but it is not planned. **[call]**
@@ -151,17 +156,18 @@ model carries a "modified in app" flag), reporting what it did. Looks created in
    approximation, because all 36 looks use highlights, shadows and clarity; whether the result is good enough to
    move on is the user's judgement by eye, helped by the comparison numbers. Also to verify: the axis order of the table, and that codes 0 and 1 mean sRGB primaries
    with sRGB gamma.
-6. **Reference comparison [call, to be confirmed by the user]**: the user exports from Lightroom, for the four
+6. **Reference comparison**: the user exports from Lightroom, for the four
    sample ARW files, the unedited rendering and three or four looks as full-quality JPEGs into the git-ignored
    `samples/` folder. A script renders the same files with the app's pipeline and reports the colour difference
-   per image. Export settings: sRGB, quality 100, full size, no output sharpening, lens corrections off, detail
-   sharpening and noise reduction at zero; "unedited" means the Adobe Standard profile with all sliders at zero.
+   per image. The user agreed to make the exports and to the measure (2026-12-16).
+   Export settings: JPEG, sRGB, quality 100, full size, lens corrections off where Lightroom allows it; sharpening
+   and noise reduction stay at Lightroom's defaults because the comparison runs on a downscaled image; "unedited" means the Adobe Standard profile with all sliders at zero.
    (Proposed measure: mean and 95th percentile CIEDE2000 on a downscaled image.) The number is a guide for
    development, not a pass/fail gate, and no threshold is fixed in advance.
 
 ### Export
 
-Full-size decode, the same pipeline at full resolution (in tiles if a single texture is too large for the phone),
+Full resolution (6240x4168) is required **[user]**. Full-size decode, the same pipeline at full resolution (in tiles if a single texture is too large for the phone),
 then the "fotogramma" shape, then a JPEG in sRGB. The file goes to the Android share sheet when available,
 otherwise to Downloads. **[call]** Copying the original EXIF data into the export is left to the builder.
 
@@ -201,5 +207,6 @@ check with real files can only run locally), preview sizes, caching of rendered 
 ## Open risks
 
 - Fidelity of the approximated sliders may be visibly off for some looks; the comparison in stage 1 shows where.
-- Memory on the phone at full-size export was not measured with the GPU pipeline in place.
+- Working memory (RAM, not storage) on the phone at full-size export was not measured with the GPU pipeline in
+  place. Stage 1 measures it early, before the export path is built on it.
 - About 800 RNI profile files: import time and storage size on the phone are unmeasured.
