@@ -69,7 +69,8 @@ export function lookFromPreset(file: CrsFile, now: string): Look {
   }
 }
 
-function byYearThenTitle(a: Look, b: Look): number {
+/** Order of looks on screen: by year (looks without one last), then by title. */
+export function byYearThenTitle(a: Look, b: Look): number {
   if (a.year !== b.year) {
     if (a.year === null) return 1
     if (b.year === null) return -1

@@ -229,3 +229,22 @@ Before the fix the same four rows gave a mean of 22.33 (lookFirst, afterLayers).
   the comparison (`--label 11d-fix1`, lookFirst, afterLayers, seed 1) gave the same mean, p95 and render L* to full
   precision as `11d-after` (6.55 / 13.08).
 - The order and table position still cannot be chosen: the four means span 6.55 to 7.33.
+
+## Full-resolution export against the half-size preview (Task 12)
+
+`tests/gpu/export.test.mjs` exports `DSC02047.ARW` with no look (`exportJpeg`: full-size AHD decode, tiles of 2048,
+JPEG quality 0.95) and compares it with the half-size preview of the same framing, both box-downscaled, CIEDE2000.
+Measured once on this PC (Chromium, 2026-12-16), with a scratch script beside the test:
+
+| Compared | Long edge 2752 (preview size) | 1376 | 688 |
+|---|---|---|---|
+| JPEG (0.95) against the preview | 1.82 (p95 5.16) | 0.97 (p95 2.92) | 0.53 |
+| Full-size render, one piece, no JPEG, against the preview | 1.41 | 0.72 | 0.40 |
+| JPEG (0.95) against that full-size render | 0.91 | 0.57 | 0.31 |
+
+- Mean L* is the same within 0.05, so there is no level or colour shift; the difference is fine detail (full-size AHD
+  demosaicing against LibRaw's half-size binning, noise) and JPEG compression, and it shrinks as both are downscaled.
+- Tiled and one-piece full-size renders differ by at most 1 (of 255) on 2301 of 68 million values.
+- JPEG quality 1.0 instead of 0.95 gives 0.33 against the full-size render but 22.5 MB instead of 4.5 MB.
+- The brief's limit of 1.5 is therefore checked at long edge 1376, the comparison tool's size; at the preview's own
+  size the decode difference alone (1.41) leaves no room for JPEG encoding.

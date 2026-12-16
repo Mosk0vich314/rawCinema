@@ -13,6 +13,7 @@ import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domai
 import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
+import { exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
 import * as tuning from '../engine/tuning'
 import { EXPOSURE_STOPS_PER_UNIT } from '../engine/tuning'
@@ -88,6 +89,21 @@ export interface ImageSpec {
   seed?: number
   /** Areas to render, in image pixels, each at its own size. */
   views: { x: number; y: number; width: number; height: number }[]
+}
+
+/** The result of exportCompare. */
+export interface ExportComparison {
+  /** Size of the exported JPEG. */
+  width: number
+  height: number
+  /** CIEDE2000 between the JPEG and the half-size preview of the camera's framing, both box-downscaled to longEdge. */
+  mean: number
+  p95: number
+  /** Size of the JPEG of a second export of the same file in the same page. */
+  again: [number, number]
+  bytes: number
+  /** Time of the first export. */
+  ms: number
 }
 
 export interface SampleOptions {
@@ -325,6 +341,38 @@ const harness = {
     const png = await toPngBase64(m.side, m.width * 3, m.height)
     const back = await readImageBlob(new Blob([fromBase64(png) as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
     return { width: m.width, height: m.height, mean: m.mean, p95: m.p95, meanLightness: m.meanLightness, side: toBase64(m.side), sidePng: toBase64(new Uint8Array(back.rgba)) }
+  },
+
+  /**
+   * Exports a RAW file with no look (exportJpeg) and compares the JPEG with the half-size preview of the same file,
+   * then exports it once more. source: a file in /samples/ or a whole file as base64; longEdge: the size both are
+   * compared at (by default the preview's own).
+   */
+  async exportCompare(source: string | { base64: string }, options: { camera?: 'identity'; longEdge?: number } = {}): Promise<ExportComparison> {
+    const bytes = typeof source === 'string' ? await (await fetchSample(source)).arrayBuffer() : (fromBase64(source.base64).buffer as ArrayBuffer)
+    const { recipe } = buildRecipe(null, null)
+    const half = await decodeRaw(bytes.slice(0), { half: true })
+    const camera = await cameraFor(options.camera, half.neutral)
+    const { left, top, width, height } = half.crop
+    const renderer = createRenderer(document.createElement('canvas'))
+    let preview: RgbaImage
+    try {
+      renderer.setImage(half)
+      renderer.setCamera(camera)
+      renderer.setRecipe(recipe)
+      renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
+      preview = { rgba: renderer.readPixels(), width, height }
+    } finally {
+      renderer.destroy()
+    }
+
+    const started = performance.now()
+    const blob = await exportJpeg(bytes, recipe, camera)
+    const ms = performance.now() - started
+    const exported = await readImageBlob(blob)
+    const m = measureImages(exported, preview, options.longEdge ?? Math.max(width, height))
+    const second = await readImageBlob(await exportJpeg(bytes, recipe, camera))
+    return { width: exported.width, height: exported.height, mean: m.mean, p95: m.p95, again: [second.width, second.height], bytes: blob.size, ms }
   },
 
   /** Reads the look and film profile of a comparison and checks them against the export, without rendering. */

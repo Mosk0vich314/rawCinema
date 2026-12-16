@@ -46,6 +46,14 @@ describe('ImportPanel', () => {
     expect(screen.queryByText(HINT)).not.toBeInTheDocument()
   })
 
+  it('tells the screen once an import has completed', async () => {
+    const onImported = vi.fn()
+    render(<ImportPanel onImported={onImported} />)
+    fireEvent.change(screen.getByLabelText(LABEL), { target: { files: [pack()] } })
+    expect(await screen.findByText('Look aggiunti: 1')).toBeInTheDocument()
+    expect(onImported).toHaveBeenCalledTimes(1)
+  })
+
   it('lists the files it could not read', async () => {
     render(<ImportPanel />)
     fireEvent.change(screen.getByLabelText(LABEL), { target: { files: [toFile('rotto.xmp', 'not xml <<')] } })

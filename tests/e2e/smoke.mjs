@@ -1,0 +1,239 @@
+// End-to-end smoke check of the production build on a phone viewport (Galaxy S25 Ultra: 412 CSS px wide).
+//
+// Starts `vite preview` on dist/ (run `npm run build` first; `npm run e2e` does both), then in headless Chromium:
+// opens the app, checks the layout fits the phone (no horizontal overflow, controls at least 44 px tall), reloads
+// offline through the service worker and finds the two buttons. When tools/local.json exists it goes on, still
+// offline: imports the real film profiles, the RNI CINEMA looks and the camera profile from their folders (read in
+// place, never copied), opens a sample photo, picks the first look and receives the exported JPEG as a download. Any
+// request to a host other than the preview server fails the check: nothing may leave the device.
+//
+// Environment:
+//   RAWCINEMA_E2E_SHOTS=dir  where screenshots and the downloaded JPEG go (default: <os tmp>/rawcinema-e2e; they may
+//                            show the user's photo, so they never go into the repository)
+//   RAWCINEMA_E2E_PORT=n     port for the preview server (default 4174)
+import { spawn } from 'node:child_process'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright'
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..')
+const SHOTS = resolve(process.env.RAWCINEMA_E2E_SHOTS || join(tmpdir(), 'rawcinema-e2e'))
+const PORT = Number(process.env.RAWCINEMA_E2E_PORT || 4174)
+const HOST = `127.0.0.1:${PORT}`
+const APP_URL = `http://${HOST}/rawCinema/`
+const TIMEOUT = 30_000
+const EXPORT_TIMEOUT = 180_000
+const LOCAL_JSON = join(ROOT, 'tools', 'local.json')
+const local = existsSync(LOCAL_JSON) ? JSON.parse(readFileSync(LOCAL_JSON, 'utf8')) : null
+const CINEMA_GROUP = "RNI CINEMA · Fotografia d'autore"
+/** The camera's framing of the a6700 sample files, at full size. */
+const FULL_SIZE = [5504, 4128]
+
+class Failure extends Error {}
+const check = (ok, what) => {
+  if (!ok) throw new Failure(what)
+}
+
+function xmpFiles(dir) {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+    e.isDirectory() ? xmpFiles(join(dir, e.name)) : e.name.toLowerCase().endsWith('.xmp') ? [join(dir, e.name)] : [],
+  )
+}
+
+/** Paths of the user's real files to import, or null when tools/local.json or one of the folders is missing. */
+function realFiles() {
+  if (!local) return null
+  const { rniDir, presetsDir, dcpPath, samplesDir } = local
+  if (![rniDir, presetsDir, dcpPath, samplesDir].every((p) => p && existsSync(p))) return null
+  const sample = readdirSync(samplesDir).filter((f) => /\.arw$/i.test(f)).sort()[0]
+  if (!sample) return null
+  const profiles = xmpFiles(rniDir).filter((p) => readFileSync(p, 'utf8').includes('PresetType="Look"'))
+  const looks = xmpFiles(presetsDir).filter((p) => readFileSync(p, 'utf8').includes(CINEMA_GROUP))
+  return { imports: [...profiles, ...looks, dcpPath], profiles: profiles.length, looks: looks.length, sample: join(samplesDir, sample) }
+}
+
+/** Width and height in the frame header (SOF) of a baseline or progressive JPEG. */
+function jpegSize(bytes) {
+  check(bytes[0] === 0xff && bytes[1] === 0xd8, 'the download is not a JPEG')
+  let at = 2
+  while (at + 9 < bytes.length) {
+    check(bytes[at] === 0xff, `JPEG marker expected at byte ${at}`)
+    const marker = bytes[at + 1]
+    const length = bytes.readUInt16BE(at + 2)
+    if (marker >= 0xc0 && marker <= 0xc2) return [bytes.readUInt16BE(at + 7), bytes.readUInt16BE(at + 5)]
+    at += 2 + length
+  }
+  throw new Failure('no frame header in the JPEG')
+}
+
+/** Starts vite preview on dist/ and resolves once it answers. */
+async function startPreview() {
+  check(existsSync(join(ROOT, 'dist', 'index.html')), 'dist/ is missing: run npm run build first (npm run e2e does)')
+  const vite = join(ROOT, 'node_modules', 'vite', 'bin', 'vite.js')
+  const child = spawn(process.execPath, [vite, 'preview', '--host', '127.0.0.1', '--port', String(PORT), '--strictPort'], {
+    cwd: ROOT,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let output = ''
+  child.stdout.on('data', (b) => (output += b))
+  child.stderr.on('data', (b) => (output += b))
+  const deadline = Date.now() + 20_000
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) throw new Failure(`vite preview exited early:\n${output}`)
+    try {
+      if ((await fetch(APP_URL)).ok) return child
+    } catch {
+      // not listening yet
+    }
+    await new Promise((r) => setTimeout(r, 250))
+  }
+  child.kill()
+  throw new Failure(`vite preview did not answer on ${APP_URL}:\n${output}`)
+}
+
+async function main() {
+  let preview = null
+  let browser = null
+  const results = []
+  const shots = []
+  const pageErrors = []
+  const foreign = new Set()
+  const real = realFiles()
+  const expected = real ? 5 : 3
+  try {
+    await mkdir(SHOTS, { recursive: true })
+    preview = await startPreview()
+    browser = await chromium.launch().catch((e) => {
+      console.log('Chromium could not start; if it is not installed, run: npx playwright install chromium')
+      throw e
+    })
+    const context = await browser.newContext({
+      viewport: { width: 412, height: 892 },
+      deviceScaleFactor: 3.5,
+      isMobile: true,
+      hasTouch: true,
+      locale: 'it-IT',
+      acceptDownloads: true,
+      serviceWorkers: 'allow',
+    })
+    context.setDefaultTimeout(TIMEOUT)
+    context.on('request', (req) => {
+      const url = req.url()
+      if (url.startsWith('data:') || url.startsWith('blob:')) return
+      if (new URL(url).host !== HOST) foreign.add(new URL(url).host)
+    })
+
+    const page = await context.newPage()
+    page.on('pageerror', (e) => pageErrors.push(e.message))
+    const openButton = page.getByRole('button', { name: 'Apri foto', exact: true })
+    const exportButton = page.getByRole('button', { name: 'Esporta JPEG', exact: true })
+    const buttonsShown = async () => {
+      await openButton.waitFor({ state: 'visible' })
+      await exportButton.waitFor({ state: 'visible' })
+    }
+
+    let n = 0
+    const step = async (name, fn) => {
+      const started = Date.now()
+      try {
+        await fn()
+        results.push({ name, ok: true, ms: Date.now() - started })
+      } catch (e) {
+        results.push({ name, ok: false, ms: Date.now() - started, error: e.message.split('\n')[0] })
+        throw e
+      } finally {
+        const file = join(SHOTS, `${String(++n).padStart(2, '0')}-${name}.png`)
+        await page.screenshot({ path: file, fullPage: true }).catch(() => {})
+        shots.push(file)
+      }
+    }
+
+    await step('open', async () => {
+      await page.goto(APP_URL)
+      await page.getByRole('heading', { name: 'rawCinema' }).waitFor({ state: 'visible' })
+      await buttonsShown()
+      check(await exportButton.isDisabled(), 'Esporta JPEG is enabled before a photo is open')
+      const controlled = await page.evaluate(async () => {
+        await navigator.serviceWorker.ready
+        if (!navigator.serviceWorker.controller) {
+          await new Promise((r) => navigator.serviceWorker.addEventListener('controllerchange', r, { once: true }))
+        }
+        return !!navigator.serviceWorker.controller
+      })
+      check(controlled, 'no service worker controls the page')
+    })
+
+    await step('phone-layout', async () => {
+      const layout = await page.evaluate(() => ({
+        overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        small: [...document.querySelectorAll('button, select, input')]
+          .filter((e) => e.getClientRects().length > 0)
+          .map((e) => ({ what: e.getAttribute('aria-label') || e.textContent?.trim() || e.tagName, height: e.getBoundingClientRect().height }))
+          .filter((c) => c.height < 44),
+      }))
+      check(layout.overflow <= 0, `the page is ${layout.overflow} px wider than the screen`)
+      check(layout.small.length === 0, `controls lower than 44 px: ${JSON.stringify(layout.small)}`)
+    })
+
+    await step('offline-reload', async () => {
+      await context.setOffline(true)
+      await page.reload()
+      await buttonsShown()
+      check(!(await page.evaluate(() => navigator.onLine)), 'the page still reports being online')
+    })
+
+    if (real) {
+      await step('import-real-files', async () => {
+        await page.getByLabel('Importa profili, look e profilo fotocamera').setInputFiles(real.imports)
+        await page.getByText(/^Look aggiunti: \d+$/).waitFor({ state: 'visible', timeout: 120_000 })
+        const counts = await page.locator('section[aria-label="Importazione"] li').allInnerTexts()
+        check(counts.includes(`Profili pellicola: ${real.profiles}`), `profile count: ${counts.join(', ')}`)
+        check(counts.includes(`Look aggiunti: ${real.looks}`), `look count: ${counts.join(', ')}`)
+        check(counts.includes('Profili fotocamera: 1'), `camera profile count: ${counts.join(', ')}`)
+      })
+
+      await step('export-first-look', async () => {
+        const name = real.sample.split(/[\\/]/).pop()
+        await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+        await page.getByText(`Foto: ${name}`).waitFor({ state: 'visible', timeout: 60_000 })
+        const look = page.getByRole('combobox', { name: 'Look' })
+        await look.selectOption({ index: 1 })
+        const title = (await look.locator('option:checked').innerText()).replace(/^\d{4} · /, '')
+        check(!(await page.getByText('Profilo pellicola mancante').count()), 'the first look reports its film profile missing')
+        const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+        const file = join(SHOTS, download.suggestedFilename())
+        await download.saveAs(file)
+        shots.push(file)
+        check(download.suggestedFilename() === `${name.replace(/\.[^.]*$/, '')}-${title.replace(/[\\/:*?"<>|]/g, '').trim()}.jpg`, `file name ${download.suggestedFilename()}`)
+        const size = jpegSize(await readFile(file))
+        check([...size].sort().join('x') === [...FULL_SIZE].sort().join('x'), `the JPEG is ${size.join('x')}, not the full-size framing`)
+        await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+        await openButton.waitFor({ state: 'visible' })
+        check(await exportButton.isEnabled(), 'Esporta JPEG stays disabled after the export')
+      })
+    }
+    await context.close()
+  } catch (e) {
+    // A failing step has recorded itself; anything else failed while setting up.
+    if (!results.some((r) => !r.ok)) results.push({ name: 'setup', ok: false, error: e.message.split('\n')[0] })
+  } finally {
+    await browser?.close().catch(() => {})
+    preview?.kill()
+  }
+
+  const report = { app: APP_URL, realFiles: real ? 'imported from tools/local.json' : 'skipped (no tools/local.json)', steps: results, otherHosts: [...foreign].sort(), pageErrors, shots }
+  await writeFile(join(SHOTS, 'report.json'), JSON.stringify(report, null, 2))
+  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name} (${r.ms ?? 0} ms)${r.ok ? '' : `: ${r.error}`}`)
+  if (!real) console.log('SKIP  real files: tools/local.json or one of its folders is missing')
+  if (foreign.size) console.log(`FAIL  requests to other hosts: ${[...foreign].join(', ')}`)
+  if (pageErrors.length) console.log(`FAIL  uncaught errors in the page: ${pageErrors.join('; ')}`)
+  console.log(`screenshots and download: ${SHOTS}`)
+  const ok = results.length === expected && results.every((r) => r.ok) && pageErrors.length === 0 && foreign.size === 0
+  console.log(ok ? 'e2e: all steps passed' : 'e2e: FAILED')
+  process.exitCode = ok ? 0 : 1
+}
+
+await main()

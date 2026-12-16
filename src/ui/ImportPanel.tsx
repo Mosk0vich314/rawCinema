@@ -6,7 +6,8 @@ import type { ImportReport } from '../data/importFiles'
 
 const LABEL = 'Importa profili, look e profilo fotocamera'
 
-export function ImportPanel() {
+/** onImported: called after each import that completed, so that other parts of the screen reload what is stored. */
+export function ImportPanel({ onImported }: { onImported?: () => void } = {}) {
   const [missingCamera, setMissingCamera] = useState(false)
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [report, setReport] = useState<ImportReport | null>(null)
@@ -29,6 +30,7 @@ export function ImportPanel() {
       const result = await importFiles(files, (done, total) => setProgress({ done, total }))
       await refreshCamera() // before the report, so the hint and the counts change together
       setReport(result)
+      onImported?.()
     } catch (e) {
       setFailure(e instanceof Error ? e.message : String(e))
     } finally {
