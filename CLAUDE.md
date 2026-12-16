@@ -15,7 +15,10 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   with a GPU. `npm run compare` (`tools/compare/run.mjs`) measures renders against the Lightroom reference exports in
   `samples/`; usage and results in `docs/notes/2026-12-fidelity.md`. `npm run e2e` builds, then runs
   `tests/e2e/smoke.mjs`: the production build in headless Chromium on a phone-sized viewport, offline through the
-  service worker, and (when `tools/local.json` exists) a real import, open and export. Neither `test:gpu` nor `e2e`
+  service worker, and (when `tools/local.json` exists) a real import, open and export; then `tests/e2e/update.mjs`:
+  two builds whose decoder worker differs, served one after the other, check that the open app still opens photos
+  after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting version only when no
+  photo is open and nothing runs). Neither `test:gpu` nor `e2e`
   runs in CI; Vitest does not collect `tests/**` (see its `exclude` in `vite.config.ts`).
 - `.github/workflows/deploy.yml`: on pushes to `main` it runs `npm ci`, `npm test`, `npm run typecheck`,
   `npm run build` and deploys `dist/` to GitHub Pages. It only takes effect once Pages is switched from "branch" to
@@ -80,7 +83,8 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
   every develop setting used, including crop, base profile and lens profile. Base (unedited) exports still missing.
 - Design: `docs/superpowers/specs/2026-12-16-rawcinema-design.md`.
 - Fidelity: get as close to Lightroom as practical, but an identical result is not required.
-- Proposed build order (Claude's proposal, not yet confirmed): engine, sala di proiezione, fotogramma, banco.
+- Build order: engine, sala di proiezione, fotogramma, banco, the stages of the approved design (its "Stages"
+  section, a Claude's call there). Stage 1 (engine) is built.
 - Sample ARW files for the spike live in `samples/` (git-ignored).
 
 ## Decode spike on the PC (2026-12-16)
@@ -94,7 +98,8 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
   `coi.html` (with `coi-serviceworker`) also works and turns isolation on, but is not required.
 - Times on the PC: half size about 0.5-0.7 s, full size about 1.1-1.9 s (bilinear) and 1.9-3.4 s (AHD).
 - The spike page is published at https://mosk0vich314.github.io/rawCinema/spikes/decode-arw/ (GitHub Pages serves
-  the `main` branch root, so a push is a deploy; push only when the user asks).
+  the `main` branch root, so a push is a deploy; push only when the user asks). This URL stops working once Pages is
+  switched to "GitHub Actions": the workflow deploys only the app's `dist/`.
 - libraw-wasm 1.6.0 ignores `gamm` unless it has all six entries (its typings say two) and then keeps LibRaw's BT.709
   output curve; the decoder passes `[1, 1, 0, 0, 0, 0]` for linear output (found in Task 11-D, see
   `docs/notes/2026-12-fidelity.md`).
@@ -115,12 +120,21 @@ Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base")
 `docs/notes/2026-12-fidelity.md` are provisional and nothing in `src/engine/tuning.ts` has been tuned. Stages 2 to 4 of
 the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own plan.
 
-1. Finish the brainstorming (superpowers:brainstorming), starting from the open usage question in `HANDOFF.md`.
-2. Before any UI work, run a spike: decode a real a6700 ARW on the S25 Ultra and measure time and memory. This needs
-   a sample file from the user.
-3. Write the design doc in `docs/superpowers/specs/`, get approval, then write the implementation plan.
-4. Only after the editor's controls are decided, re-research the cinematic looks so that each one is expressed in
-   parameters the editor really has.
+1. Done: finish the brainstorming (superpowers:brainstorming), starting from the open usage question in `HANDOFF.md`.
+2. Done for time, not for memory: before any UI work, run a spike: decode a real a6700 ARW on the S25 Ultra and
+   measure time and memory (time measured on the phone, see the decode spike above; peak memory is an open item).
+3. Done: write the design doc in `docs/superpowers/specs/`, get approval, then write the implementation plan.
+4. Open: only after the editor's controls are decided, re-research the cinematic looks so that each one is expressed
+   in parameters the editor really has.
+
+## Open items
+
+- Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports.
+- The phone check is the gate for Stage 1: peak memory, export time, ARW files visible in the Android file picker, one
+  portrait (rotated) file, and the first CI run of the deploy workflow.
+- GitHub Pages must be switched to "GitHub Actions" together with the first push of the app.
+- No white-balance control exists yet, although the design lists temperature and tint (a later stage).
+- One camera profile per camera model is stored: importing a second `.dcp` for the same model replaces the first.
 
 ## Related repositories (siblings of this one)
 

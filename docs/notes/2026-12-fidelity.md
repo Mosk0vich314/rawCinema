@@ -244,7 +244,32 @@ Measured once on this PC (Chromium, 2026-12-16), with a scratch script beside th
 
 - Mean L* is the same within 0.05, so there is no level or colour shift; the difference is fine detail (full-size AHD
   demosaicing against LibRaw's half-size binning, noise) and JPEG compression, and it shrinks as both are downscaled.
-- Tiled and one-piece full-size renders differ by at most 1 (of 255) on 2301 of 68 million values.
+- Tiled and one-piece full-size renders differ by at most 1 (of 255) on 2301 of 68 million values. (Fixed on
+  2026-12-17: the shaders computed the image position as position / size * area, which is inexact when the size is not
+  a power of two; they now scale first, and a tiled export is byte-identical to a one-piece render; see below.)
 - JPEG quality 1.0 instead of 0.95 gives 0.33 against the full-size render but 22.5 MB instead of 4.5 MB.
 - The brief's limit of 1.5 is therefore checked at long edge 1376, the comparison tool's size; at the preview's own
   size the decode difference alone (1.41) leaves no room for JPEG encoding.
+
+## Export with a look, and colours without a camera profile (final review, 2026-12-17)
+
+`tests/gpu/export.test.mjs` now also exports a 2600x1800 synthetic raw file (long edge above `FINE_MAP_LONG_EDGE`,
+so the export builds reduced luminance maps while the half-size preview builds its own) through one layer with Shadows
++80, Highlights -60, Clarity +100, Texture +100, vignette -40 and an 8-division colour table, no grain:
+
+- Tiled export against a one-piece render of the same full-size decode, both encoded as JPEG 0.95: identical bytes.
+  Before the shader fix above the two JPEGs differed in 4150 channel values, by at most 4.
+- Against the half-size preview at long edge 650 (a quarter of the full size, as for the real photo): mean CIEDE2000
+  0.816, p95 1.444; the same image with no look gives 0.720, so the look adds about 0.1. The look itself moves the
+  preview by a mean of 37.3. Each control alone adds at most 0.03 to the no-look figure (shadows 0.720, highlights
+  0.708, clarity 0.725, texture 0.726, vignette 0.712, table 0.686, all against 0.720).
+- A first version of the image with stripes about 8 pixels apart gave 1.84 with no look at all: the half-size and
+  full-size decodes differ that much on such fine detail, so the stripes were widened to about 34 pixels; the limit of
+  1.5 was not changed.
+- Same look on `DSC02047.ARW` with the camera profile, at long edge 1376 (scratch script, not a test): mean 1.150, p95
+  3.207, against 0.975 and 2.921 with no look.
+
+Without a stored camera profile the renderer used the identity matrix on raw camera RGB. It now uses LibRaw's
+camera-to-sRGB matrix (`rgb_cam`, which libraw-wasm 1.6.0 exposes in `color_data`), as design section 3b says: no
+hue/saturation map, no look table, colours only approximate next to Adobe's profile. For the a6700 LibRaw has a
+matrix (its rows sum to 1, as expected).
