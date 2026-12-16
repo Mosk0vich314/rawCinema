@@ -202,6 +202,25 @@ describe('Workbench', () => {
     expect(exportButton()).toBeEnabled()
   })
 
+  it('releases the preview and its graphics context before the full-size decode and rebuilds it on a new canvas', async () => {
+    const order: string[] = []
+    renderer.destroy.mockImplementation(() => order.push('destroy'))
+    vi.mocked(exportJpeg).mockImplementation(async () => {
+      order.push('export')
+      return new Blob(['jpeg'], { type: 'image/jpeg' })
+    })
+    render(<Workbench />)
+    await openPhoto()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(order).toEqual(['destroy', 'export'])
+    const canvases = vi.mocked(createRenderer).mock.calls.map(([c]) => c)
+    expect(canvases).toHaveLength(2)
+    // destroy() loses the context, and a canvas whose context is lost cannot hold a new renderer.
+    expect(canvases[1]).not.toBe(canvases[0])
+    expect((canvases[1] as HTMLCanvasElement).isConnected).toBe(true)
+  })
+
   it('downloads the JPEG when the browser cannot share files', async () => {
     const createObjectURL = vi.fn(() => 'blob:jpeg')
     vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }))

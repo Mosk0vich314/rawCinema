@@ -101,6 +101,16 @@ test('a WebGL context lost during the export makes the export fail instead of de
   })
 })
 
+test('an image set without its pixels kept cannot come back after a context loss, and destroy releases the context', { timeout: 120000 }, async () => {
+  await withHarness(async (page) => {
+    const result = await page.evaluate((s) => window.__harness.releasedImage(s), { camera: 'identity', baseCurve: false, pixels: [[0.2, 0.2, 0.2], [0.5, 0.4, 0.3]] })
+    assert.equal(result.before.length, 2)
+    assert.ok(result.before[1][0] > result.before[0][0], 'the first render shows the image')
+    assert.equal(result.afterRestore, 'ContextLost')
+    assert.ok(result.destroyLost, 'destroy() left the WebGL context alive')
+  })
+})
+
 test('DSC02047 exports at 5504x4128 and matches its half-size preview', { skip: samplePath(ARW) ? false : `needs tools/local.json with ${ARW}`, timeout: 600000 }, async () => {
   await withHarness(async (page) => {
     const result = await exportCompare(page, ARW, { longEdge: REAL_LONG_EDGE })

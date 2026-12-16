@@ -72,7 +72,11 @@ export interface SourceImage {
 }
 
 export interface Renderer {
-  setImage(img: SourceImage): void
+  /**
+   * keepData false: the renderer drops its reference to img.data once uploaded, so the caller can free the pixels;
+   * after a context loss the image then cannot come back and render() throws ContextLost.
+   */
+  setImage(img: SourceImage, options?: { keepData?: boolean }): void
   /** null: identity matrix and no hue/saturation map (approximate colours). */
   setCamera(t: CameraTransform | null): void
   setRecipe(r: RenderRecipe): void
@@ -86,6 +90,7 @@ export interface Renderer {
   /** True from the moment the context is lost, before its asynchronous webglcontextlost event. */
   isContextLost(): boolean
   onContextRestored(cb: () => void): void
+  /** Frees everything and loses the WebGL context: the canvas cannot hold another renderer. */
   destroy(): void
 }
 
@@ -226,7 +231,8 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
   if (!gl) throw new RendererUnavailable('WebGL2 is not available')
   if (!gl.getExtension('EXT_color_buffer_float')) throw new RendererUnavailable('EXT_color_buffer_float is not available')
 
-  let image: (SourceImage & { crop: Crop }) | null = null
+  /** data is null once uploaded when setImage was told not to keep it. */
+  let image: { width: number; height: number; crop: Crop; data: Uint16Array | null } | null = null
   /** Counts setImage and setCamera calls: the blurred maps depend on both. */
   let generation = 0
   let camera: CameraTransform | null = null
@@ -317,7 +323,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
   }
 
   function uploadImage(): void {
-    if (!resources || !image) return
+    if (!resources || !image?.data) return
     gl!.deleteTexture(resources.source)
     resources.source = createTexture(gl!, gl!.TEXTURE_2D)
     gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 1)
@@ -553,7 +559,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
   events.addEventListener('webglcontextrestored', onRestored)
 
   return {
-    setImage(img) {
+    setImage(img, options) {
       if (img.data.length !== img.width * img.height * 3) throw new Error('image data has the wrong length')
       const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
       if (img.width > max || img.height > max) throw new Error(`image ${img.width}x${img.height} exceeds the GPU limit of ${max}`)
@@ -561,10 +567,11 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       if (crop.width <= 0 || crop.height <= 0 || crop.left < 0 || crop.top < 0 || crop.left + crop.width > img.width || crop.top + crop.height > img.height) {
         throw new Error(`crop ${JSON.stringify(crop)} lies outside the ${img.width}x${img.height} image`)
       }
-      image = { ...img, crop }
+      image = { width: img.width, height: img.height, crop, data: img.data }
       generation++
       deleteMaps()
       uploadImage()
+      if (options?.keepData === false) image.data = null
     },
 
     setCamera(t) {
@@ -592,6 +599,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       if (!resources || gl.isContextLost()) return
       const v = view ?? { x: 0, y: 0, width: image.width, height: image.height, outWidth: image.width, outHeight: image.height }
       const r = resources
+      if (!r.source) throw new ContextLost('the WebGL context was restored but the image was set without keeping its pixels')
       gl.bindVertexArray(r.vao)
       if (recipe.layers.some(usesLocalMaps)) ensureMaps()
       const { base, adjust, output } = targets(v.outWidth, v.outHeight)
@@ -647,19 +655,23 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       const r = resources
       resources = null
       image = null
-      if (!r) return
-      gl.deleteProgram(r.baseProgram)
-      gl.deleteProgram(r.adjustProgram)
-      gl.deleteProgram(r.blurProgram)
-      gl.deleteProgram(r.tableProgram)
-      gl.deleteProgram(r.finishProgram)
-      gl.deleteVertexArray(r.vao)
-      for (const t of [r.baseCurve, r.source, r.hueSat, r.look, r.curves, r.rgbTable, r.gamma]) gl.deleteTexture(t)
-      deleteRenderTarget(gl, r.baseTarget)
-      deleteRenderTarget(gl, r.adjustTarget)
-      deleteRenderTarget(gl, r.outputTarget)
-      deleteRenderTarget(gl, r.fineMap)
-      deleteRenderTarget(gl, r.coarseMap)
+      if (r) {
+        gl.deleteProgram(r.baseProgram)
+        gl.deleteProgram(r.adjustProgram)
+        gl.deleteProgram(r.blurProgram)
+        gl.deleteProgram(r.tableProgram)
+        gl.deleteProgram(r.finishProgram)
+        gl.deleteVertexArray(r.vao)
+        for (const t of [r.baseCurve, r.source, r.hueSat, r.look, r.curves, r.rgbTable, r.gamma]) gl.deleteTexture(t)
+        deleteRenderTarget(gl, r.baseTarget)
+        deleteRenderTarget(gl, r.adjustTarget)
+        deleteRenderTarget(gl, r.outputTarget)
+        deleteRenderTarget(gl, r.fineMap)
+        deleteRenderTarget(gl, r.coarseMap)
+      }
+      // Frees the context and its drawing buffer now instead of whenever the canvas is collected; the canvas cannot
+      // hold a renderer again.
+      gl.getExtension('WEBGL_lose_context')?.loseContext()
     },
   }
 

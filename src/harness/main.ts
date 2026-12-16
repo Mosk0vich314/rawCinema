@@ -586,6 +586,39 @@ const harness = {
     }
   },
 
+  /**
+   * Sets a patch without keeping its pixels (as the export does), renders it, loses and restores the context and
+   * tries again: the second render must fail with ContextLost, since nothing can upload the pixels again. Then
+   * destroys the renderer: destroyLost tells whether that released the context too.
+   */
+  async releasedImage(spec: PatchSpec): Promise<{ before: number[][]; afterRestore: string; destroyLost: boolean }> {
+    const canvas = document.createElement('canvas')
+    const renderer = createRenderer(canvas)
+    const gl = canvas.getContext('webgl2')!
+    renderer.setImage(patchImage(spec.pixels), { keepData: false })
+    renderer.setCamera(await cameraFor(spec.camera, PATCH_NEUTRAL))
+    renderer.setRecipe(recipeOf(spec))
+    renderer.render()
+    const before = triples(renderer.readPixels())
+    const lose = gl.getExtension('WEBGL_lose_context')!
+    const restored = new Promise<void>((resolve) => renderer.onContextRestored(resolve))
+    const lost = new Promise((resolve) => canvas.addEventListener('webglcontextlost', resolve, { once: true }))
+    lose.loseContext()
+    await lost
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    lose.restoreContext()
+    await restored
+    let afterRestore = 'rendered'
+    try {
+      renderer.render()
+      renderer.readPixels()
+    } catch (e) {
+      afterRestore = e instanceof Error ? e.name : String(e)
+    }
+    renderer.destroy()
+    return { before, afterRestore, destroyLost: gl.isContextLost() }
+  },
+
   /** Renders a patch, loses and restores the WebGL context, renders again; restored: the callback fired. */
   async contextRoundTrip(spec: PatchSpec): Promise<{ before: number[][]; restored: boolean; after: number[][] }> {
     const canvas = document.createElement('canvas')

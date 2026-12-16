@@ -3,6 +3,7 @@
 // stage; this one only has to work with a thumb on a phone.
 
 import { useEffect, useId, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import type { ChangeEvent, CSSProperties } from 'react'
 import { db } from '../data/db'
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
@@ -101,6 +102,8 @@ export function Workbench({ libraryVersion = 0 }: { libraryVersion?: number }) {
   const [busy, setBusy] = useState<'open' | 'export' | null>(null)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
+  /** A new key mounts a new canvas: the old one's context is lost on purpose before an export. */
+  const [canvasKey, setCanvasKey] = useState(0)
   const [exported, setExported] = useState<string | null>(null)
   /** A JPEG the share sheet refused to open without a fresh tap. */
   const [toShare, setToShare] = useState<File | null>(null)
@@ -213,10 +216,13 @@ export function Workbench({ libraryVersion = 0 }: { libraryVersion?: number }) {
     setToShare(null)
     try {
       const { recipe } = await recipeFor(look)
-      // Frees the half-size image and its GPU copy before the full-size decode: memory is the limit on the phone.
+      // Frees the half-size image, its GPU copy and the preview's WebGL context before the full-size decode, so that
+      // two contexts never coexist: memory is the limit on the phone. destroy() loses the context, so the preview is
+      // rebuilt afterwards on a fresh canvas.
       previewRef.current = null
       rendererRef.current?.destroy()
       rendererRef.current = null
+      flushSync(() => setCanvasKey((k) => k + 1))
       const blob = await exportJpeg(photo.bytes, recipe, photo.camera, { onProgress: setProgress })
       const file = new File([blob], exportFileName(photo.name, look?.title ?? null), { type: 'image/jpeg' })
       setExported(file.name)
@@ -260,7 +266,7 @@ export function Workbench({ libraryVersion = 0 }: { libraryVersion?: number }) {
         </select>
       </div>
       {photo && <p style={{ margin: 0, overflowWrap: 'anywhere' }}>Foto: {photo.name}</p>}
-      <canvas ref={canvasRef} style={{ display: photo ? 'block' : 'none', width: '100%', height: 'auto' }} />
+      <canvas key={canvasKey} ref={canvasRef} style={{ display: photo ? 'block' : 'none', width: '100%', height: 'auto' }} />
       <button type="button" style={control} disabled={!photo || busy !== null} onClick={onExport}>
         Esporta JPEG
       </button>

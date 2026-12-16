@@ -7,8 +7,8 @@
 
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { RenderRecipe } from '../../domain/recipe/layer'
-import { decodeRaw } from '../decode/decoder'
-import { ContextLost, createRenderer } from '../gl/renderer'
+import { decodeRaw, type RawImage } from '../decode/decoder'
+import { ContextLost, createRenderer, type Renderer } from '../gl/renderer'
 import { planTiles } from './tiles'
 
 /** Long edge of the square tiles: two RGBA16F targets and one RGBA8 target of this size are about 80 MB. */
@@ -36,23 +36,28 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
   const quality = opts.quality ?? 0.95
   const progress = opts.onProgress ?? (() => {})
   progress(0)
-  const image = await decodeRaw(bytes.slice(0), { half: false })
-  progress(DECODED)
-  await nextFrame()
-
-  const { crop } = image
-  const output = document.createElement('canvas')
-  output.width = crop.width
-  output.height = crop.height
-  const context = output.getContext('2d')
-  if (!context) throw new Error('no 2D canvas for the export')
-
-  const glCanvas = document.createElement('canvas')
-  const renderer = createRenderer(glCanvas)
+  let renderer: Renderer | null = null
+  let output: HTMLCanvasElement | null = null
   try {
-    renderer.setImage(image)
+    let image: RawImage | null = await decodeRaw(bytes.slice(0), { half: false })
+    progress(DECODED)
+    await nextFrame()
+
+    const { crop } = image
+    renderer = createRenderer(document.createElement('canvas'))
+    // Once on the GPU the decoded pixels are not needed: the renderer keeps no reference to them and this function
+    // drops its own, so they can be freed before the output canvas is allocated. A context lost during the export
+    // then simply fails the export.
+    renderer.setImage(image, { keepData: false })
+    image = null
     renderer.setCamera(camera)
     renderer.setRecipe(recipe)
+
+    output = document.createElement('canvas')
+    output.width = crop.width
+    output.height = crop.height
+    const context = output.getContext('2d')
+    if (!context) throw new Error('no 2D canvas for the export')
     const tiles = planTiles(crop.width, crop.height, EXPORT_TILE)
     for (const [i, tile] of tiles.entries()) {
       renderer.render({ x: crop.left + tile.x, y: crop.top + tile.y, width: tile.width, height: tile.height, outWidth: tile.width, outHeight: tile.height })
@@ -63,20 +68,21 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
       progress(DECODED + ((RENDERED - DECODED) * (i + 1)) / tiles.length)
       await nextFrame()
     }
-  } finally {
+    // Frees the GPU memory (and the context) before the encoding.
     renderer.destroy()
-    // Frees the GPU memory now instead of whenever the canvas is collected.
-    glCanvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
-  }
+    renderer = null
 
-  try {
-    const blob = await new Promise<Blob | null>((resolve) => output.toBlob(resolve, 'image/jpeg', quality))
+    const canvas = output
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality))
     if (!blob) throw new Error('the browser could not encode the JPEG')
     progress(1)
     return blob
   } finally {
-    // Releases the canvas's pixels at once.
-    output.width = 0
-    output.height = 0
+    renderer?.destroy()
+    if (output) {
+      // Releases the canvas's pixels at once, on every path.
+      output.width = 0
+      output.height = 0
+    }
   }
 }
