@@ -50,6 +50,11 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
   phone browser is too slow or runs out of memory on an a6700 ARW.
 - Because GitHub Pages is public, RNI profiles and the user's presets are imported on the device by the user and
   stored there; they are never part of the repository or the site.
+- Renunciation accepted by the user (2026-12-16): no lens corrections (distortion, vignetting, chromatic
+  aberration) for now. Photos may look slightly warped or dark-cornered next to Lightroom. Revisit after seeing the
+  real effect with the user's lenses; do not treat it as a bug in the meantime.
+- Export must be full resolution (6240x4168).
+- Design: `docs/superpowers/specs/2026-12-16-rawcinema-design.md`.
 - Fidelity: get as close to Lightroom as practical, but an identical result is not required.
 - Proposed build order (Claude's proposal, not yet confirmed): engine, sala di proiezione, fotogramma, banco.
 - Sample ARW files for the spike live in `samples/` (git-ignored).
