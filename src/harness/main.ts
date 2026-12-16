@@ -2,6 +2,8 @@
 
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
+import type { LookSettings } from '../domain/look/look'
+import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domain/recipe/layer'
 import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
@@ -27,12 +29,29 @@ export interface SyntheticCamera {
   baselineExposureOffset: number
 }
 
+/**
+ * A settings layer written as plain JSON: built from settings (missing parts empty) with layerFromSettings, then the
+ * given LayerParams fields replace its own (objects merged one level deep; curveLut and hsl as number arrays).
+ */
+export type LayerSpec = { settings?: Partial<LookSettings> } & Partial<
+  Omit<LayerParams, 'curveLut' | 'hsl' | 'grade' | 'calibration' | 'grain' | 'vignette'> & {
+    curveLut: number[]
+    hsl: number[]
+    grade: Partial<LayerParams['grade']>
+    calibration: Partial<LayerParams['calibration']>
+    grain: Partial<LayerParams['grain']>
+    vignette: Partial<LayerParams['vignette']>
+  }
+>
+
 export interface PatchSpec {
   /** 'identity': no camera profile; a synthetic profile; otherwise the profile served at /camera-profile.dcp. */
   camera?: 'identity' | SyntheticCamera
+  /** Shorthand for one more layer holding only this exposure. */
   exposure?: number
   /** Default true. */
   baseCurve?: boolean
+  layers?: LayerSpec[]
   /** Linear camera RGB (white balance applied), 0 to 1, rendered as a one-row image. */
   pixels: number[][]
 }
@@ -73,6 +92,26 @@ async function cameraFor(
     }
   }
   return cameraTransform(await loadDcp(), neutral)
+}
+
+function layerOf({ settings, curveLut, hsl, grade, calibration, grain, vignette, ...plain }: LayerSpec): LayerParams {
+  const layer = layerFromSettings({ values: {}, flags: {}, curves: {}, ...settings })
+  return {
+    ...layer,
+    ...plain,
+    curveLut: curveLut ? Float32Array.from(curveLut) : layer.curveLut,
+    hsl: hsl ? Float32Array.from(hsl) : layer.hsl,
+    grade: { ...layer.grade, ...grade },
+    calibration: { ...layer.calibration, ...calibration },
+    grain: { ...layer.grain, ...grain },
+    vignette: { ...layer.vignette, ...vignette },
+  }
+}
+
+function recipeOf(spec: { exposure?: number; baseCurve?: boolean; layers?: LayerSpec[] }): RenderRecipe {
+  const layers = (spec.layers ?? []).map(layerOf)
+  if (spec.exposure) layers.push(layerOf({ exposure: spec.exposure }))
+  return { layers, table: null, tablePosition: 'afterLayers', seed: 1, baseCurveEnabled: spec.baseCurve ?? true }
 }
 
 function patchImage(pixels: number[][]) {
@@ -116,7 +155,7 @@ const harness = {
     patchRenderer ??= createRenderer(document.createElement('canvas'))
     patchRenderer.setImage(patchImage(spec.pixels))
     patchRenderer.setCamera(await cameraFor(spec.camera, PATCH_NEUTRAL))
-    patchRenderer.setRecipe({ baseCurveEnabled: spec.baseCurve ?? true, exposure: spec.exposure ?? 0 })
+    patchRenderer.setRecipe(recipeOf(spec))
     patchRenderer.render()
     return triples(patchRenderer.readPixels())
   },
@@ -130,7 +169,7 @@ const harness = {
     try {
       renderer.setImage(image)
       renderer.setCamera(await cameraFor(options.camera, image.neutral))
-      renderer.setRecipe({ baseCurveEnabled: options.baseCurve ?? true, exposure: options.exposure ?? 0 })
+      renderer.setRecipe(recipeOf(options))
       const { left, top, width, height } = image.crop
       renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
       const rgba = renderer.readPixels()
@@ -161,7 +200,7 @@ const harness = {
     try {
       renderer.setImage(patchImage(spec.pixels))
       renderer.setCamera(await cameraFor(spec.camera, PATCH_NEUTRAL))
-      renderer.setRecipe({ baseCurveEnabled: spec.baseCurve ?? true, exposure: spec.exposure ?? 0 })
+      renderer.setRecipe(recipeOf(spec))
       renderer.render()
       const before = triples(renderer.readPixels())
 
