@@ -64,6 +64,8 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 - It works without the cross-origin isolation headers, i.e. as GitHub Pages serves files, so that worry is closed.
   `coi.html` (with `coi-serviceworker`) also works and turns isolation on, but is not required.
 - Times on the PC: half size about 0.5-0.7 s, full size about 1.1-1.9 s (bilinear) and 1.9-3.4 s (AHD).
+- The spike page is published at https://mosk0vich314.github.io/rawCinema/spikes/decode-arw/ (GitHub Pages serves
+  the `main` branch root, so a push is a deploy; push only when the user asks).
 - Not measured yet: time and memory on the phone. That is the remaining gate for the web platform.
 
 ## Agreed order of work
@@ -85,4 +87,5 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
 
 ## Repository
 
-There is no GitHub remote. Create one only when the user asks.
+Public repository `Mosk0vich314/rawCinema` (created 2026-12-16 with the user's approval), GitHub Pages enabled on
+`main`. Everything committed is public: no photos, no RNI files, no user presets.
