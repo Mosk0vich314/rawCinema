@@ -261,7 +261,7 @@ so the export builds reduced luminance maps while the half-size preview builds i
   Before the shader fix above the two JPEGs differed in 4150 channel values, by at most 4.
 - Against the half-size preview at long edge 650 (a quarter of the full size, as for the real photo): mean CIEDE2000
   0.816, p95 1.444; the same image with no look gives 0.720, so the look adds about 0.1. The look itself moves the
-  preview by a mean of 37.3. Each control alone adds at most 0.03 to the no-look figure (shadows 0.720, highlights
+  preview by a mean of 37.3. Each control alone changes the no-look figure by at most 0.034 (the table lowers it; the others add at most 0.006) (shadows 0.720, highlights
   0.708, clarity 0.725, texture 0.726, vignette 0.712, table 0.686, all against 0.720).
 - A first version of the image with stripes about 8 pixels apart gave 1.84 with no look at all: the half-size and
   full-size decodes differ that much on such fine detail, so the stripes were widened to about 34 pixels; the limit of
