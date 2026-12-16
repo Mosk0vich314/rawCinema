@@ -67,7 +67,9 @@ async function cameraFor(image: RawImage): Promise<Pick<Photo, 'camera' | 'camer
   const stored = await db.getCamera(image.model)
   if (!stored) return fallback(`Manca il profilo Adobe per ${image.model}`)
   try {
-    return { camera: cameraTransform(parseDcp(stored.bytes), image.neutral), cameraNote: null }
+    const camera = cameraTransform(parseDcp(stored.bytes), image.neutral)
+    const curveNote = `Il profilo Adobe per ${image.model} ha una sua curva tonale, che l'app non applica ancora: usa la curva standard di Adobe.`
+    return { camera, cameraNote: camera.hasToneCurve ? curveNote : null }
   } catch {
     return fallback(`Il profilo Adobe per ${image.model} è illeggibile`)
   }

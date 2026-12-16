@@ -201,6 +201,7 @@ async function cameraFor(
       ...kind,
       temperature: 5000,
       tint: 0,
+      hasToneCurve: false,
       hueSat: Float32Array.from(kind.hueSat),
       lookTable: kind.lookTable ? Float32Array.from(kind.lookTable) : undefined,
     }

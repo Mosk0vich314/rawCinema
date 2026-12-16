@@ -17,6 +17,8 @@ export interface CameraTransform {
   lookTableDims?: [number, number, number]
   lookTable?: Float32Array
   baselineExposureOffset: number
+  /** The profile has its own ProfileToneCurve. The renderer does not apply it (it uses Adobe's default curve). */
+  hasToneCurve: boolean
 }
 
 type Vec3 = [number, number, number]
@@ -99,6 +101,7 @@ export function cameraTransform(dcp: DcpProfile, neutral: [number, number, numbe
     lookTableDims: dcp.lookTableDims ? [...dcp.lookTableDims] : undefined,
     lookTable: dcp.lookTableData ? Float32Array.from(dcp.lookTableData) : undefined,
     baselineExposureOffset: dcp.baselineExposureOffset,
+    hasToneCurve: dcp.toneCurve !== undefined,
   }
 }
 

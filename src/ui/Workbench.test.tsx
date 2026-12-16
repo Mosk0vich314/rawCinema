@@ -142,6 +142,14 @@ describe('Workbench', () => {
     expect(screen.getByText(LIBRAW_MATRIX)).toBeInTheDocument()
   })
 
+  it("says that the camera profile's own tone curve is not applied", async () => {
+    const bytes = buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard', 50940: [0, 0, 0.5, 0.6, 1, 1] }))
+    await db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes })
+    render(<Workbench />)
+    await openPhoto()
+    expect(screen.getByText(`Il profilo Adobe per ${MODEL} ha una sua curva tonale, che l'app non applica ancora: usa la curva standard di Adobe.`)).toBeInTheDocument()
+  })
+
   it('says plainly when the look\'s film profile is missing', async () => {
     await db.putLooks([look('a', 'Titolo', 1972, 'P1')])
     render(<Workbench />)

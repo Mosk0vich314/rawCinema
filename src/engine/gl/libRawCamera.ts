@@ -17,5 +17,6 @@ export function libRawCameraTransform(rgbCam: number[]): CameraTransform {
     hueSatDims: [0, 0, 0],
     hueSat: new Float32Array(0),
     baselineExposureOffset: 0,
+    hasToneCurve: false,
   }
 }
