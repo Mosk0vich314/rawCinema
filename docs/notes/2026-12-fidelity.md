@@ -220,7 +220,12 @@ Before the fix the same four rows gave a mean of 22.33 (lookFirst, afterLayers).
   reference. In both the look layers lift the shadows a lot (DSC01985: median linear luminance 0.0026 after the base
   pass, 0.0105 after the first layer, against 0.0049 in the reference). Whether that is the slider maths or the order
   is for part B; it was not investigated here.
-- Not ruled out: LibRaw's `adjust_maximum_thr` (default 0.75) lowers the white level to the brightest value in the
-  frame when that is above 75 % of the white level, which would brighten a photo with no clipped pixel by up to 0.4
-  stops. All four sample photos have pixels at the white level, so it did not act here.
+- LibRaw's `adjust_maximum_thr` (default 0.75) lowers the white level to the brightest value in the frame when that
+  is above 75 % of the white level, brightening a photo with no clipped pixel by up to 0.4 stops; Adobe keeps the
+  camera's white level. The decoder now passes `adjustMaximumThr: 0` (the name libraw-wasm 1.6.0's
+  `applySettings` reads, applied without any length or type check). Shown on a synthetic DNG ramp topping out at 85 %
+  of the range above black (`tests/gpu/syntheticDng.mjs`): decoded / sensor green was 1.1765 (= 1 / 0.85) with the
+  default and 0.99995 with 0. On the four sample photos nothing changed: they all have pixels at the white level, and
+  the comparison (`--label 11d-fix1`, lookFirst, afterLayers, seed 1) gave the same mean, p95 and render L* to full
+  precision as `11d-after` (6.55 / 13.08).
 - The order and table position still cannot be chosen: the four means span 6.55 to 7.33.

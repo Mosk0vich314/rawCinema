@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import { local, samplePath, withHarness } from './serve.mjs'
+import { syntheticDng } from './syntheticDng.mjs'
 
 const ARW = 'DSC01985.ARW'
 const jpeg = local?.samplesDir ? readdirSync(local.samplesDir).find((f) => /\.jpe?g$/i.test(f)) : undefined
@@ -43,6 +44,24 @@ test('the decoded data is linear in the sensor values (no gamma curve from LibRa
     for (const band of result) {
       assert.ok(band.pixels > 1000, `band ${band.low}-${band.high} holds ${band.pixels} pixels`)
       assert.ok(Math.abs(band.ratio - 1) < 0.02, `decoded green / sensor green, median per band: ${JSON.stringify(result)}`)
+    }
+  })
+})
+
+test('a frame whose brightest value lies below the white level keeps its level (no maximum adjustment)', { timeout: 120000 }, async () => {
+  // LibRaw by default lowers the white level to the frame's brightest value when that exceeds 75 % of it
+  // (adjust_maximum_thr), which would brighten this ramp, topping out at 85 % of the range, by 1 / 0.85.
+  const black = 512
+  const white = 16383
+  const top = 0.85
+  const width = 256
+  const dng = syntheticDng({ width, height: 128, black, white, value: (_row, col) => Math.round(black + (white - black) * top * (0.01 + (0.99 * (col >> 1)) / (width / 2 - 1))) })
+  await withHarness(async (page) => {
+    const bands = [[0.005, 0.3], [0.3, 0.9]]
+    const result = await page.evaluate(([b64, b]) => window.__harness.decodeLinearity({ base64: b64 }, b), [dng.toString('base64'), bands])
+    for (const band of result) {
+      assert.ok(band.pixels > 100, `band ${band.low}-${band.high} holds ${band.pixels} pixels`)
+      assert.ok(Math.abs(band.ratio - 1) < 0.01, `decoded green / sensor green, median per band: ${JSON.stringify(result)}`)
     }
   })
 })

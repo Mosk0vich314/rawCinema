@@ -478,10 +478,11 @@ const harness = {
    * Linearity of the decode: the green of each half-size pixel of decodeRaw against the mean of the two green sensor
    * values of its 2x2 cell as LibRaw reads them (black subtracted, divided by white level minus black). Returns the
    * median ratio of the two over the pixels whose sensor value lies in each band; a linear decode gives 1 in every
-   * band. Only for unrotated files (flip 0).
+   * band. Only for unrotated files (flip 0). source: a file in /samples/ or a whole file as base64.
    */
-  async decodeLinearity(name: string, bands: [number, number][]): Promise<{ low: number; high: number; pixels: number; ratio: number }[]> {
-    const bytes = await (await fetchSample(name)).arrayBuffer()
+  async decodeLinearity(source: string | { base64: string }, bands: [number, number][]): Promise<{ low: number; high: number; pixels: number; ratio: number }[]> {
+    const name = typeof source === 'string' ? source : 'the given file'
+    const bytes = typeof source === 'string' ? await (await fetchSample(source)).arrayBuffer() : fromBase64(source.base64).buffer as ArrayBuffer
     const image = await decodeRaw(bytes.slice(0), { half: true })
     const raw = new LibRaw()
     try {

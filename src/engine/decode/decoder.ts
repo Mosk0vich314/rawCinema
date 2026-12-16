@@ -36,6 +36,10 @@ const SETTINGS = {
   // six entries (its typings say two); a shorter array is ignored without error and LibRaw keeps its default BT.709
   // curve (0.45, 4.5). Entries 2 to 5 are outputs LibRaw computes itself.
   gamm: [1, 1, 0, 0, 0, 0] as unknown as [number, number],
+  // Keep the camera's white level. LibRaw's default (0.75) replaces it by the frame's brightest value when that lies
+  // above 75 % of it, brightening such a frame by up to 0.4 stops; below 0.00001 no adjustment is made (LibRaw
+  // documentation, adjust_maximum_thr). libraw-wasm 1.6.0 reads it as adjustMaximumThr.
+  adjustMaximumThr: 0,
   highlight: 0, // clip
   userQual: 3, // AHD
 }

@@ -30,4 +30,12 @@ describe('decodeRaw', () => {
     expect(gamm.slice(0, 2)).toEqual([1, 1])
     expect(opened[0]).toMatchObject({ outputColor: 0, outputBps: 16, noAutoBright: true, halfSize: true })
   })
+
+  it('turns off LibRaw\'s maximum adjustment: adjustMaximumThr 0, the name libraw-wasm 1.6.0 reads', async () => {
+    opened.length = 0
+    await decodeRaw(new ArrayBuffer(8), { half: false })
+    // Below 0.00001 LibRaw keeps the camera's white level; its default 0.75 would replace it by the frame's brightest
+    // value when that lies above 75 % of it.
+    expect(opened[0].adjustMaximumThr).toBe(0)
+  })
 })
