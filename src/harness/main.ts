@@ -1,7 +1,8 @@
 // Browser test harness: tests/gpu drive the engine through window.__harness in a real Chromium page.
 
 import type { StoredProfile } from '../data/db'
-import { compareImages } from '../domain/compare/ciede2000'
+import { layerDifferences } from '../domain/compare/layerDifferences'
+import { measureImages, type RgbaImage } from '../domain/compare/measure'
 import { parseCrsXmp } from '../domain/crs/parseXmp'
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
@@ -135,8 +136,18 @@ export interface CompareResult extends SettingsCheck {
   png: string
 }
 
-/** CIEDE2000 shown as white in the difference map of the comparison PNG. */
-const DELTA_E_MAP_FULL = 20
+/** A synthetic render and reference measured as compareSample measures a real pair (tests/gpu/compare.test.mjs). */
+export interface SyntheticMeasureSpec {
+  /** RGBA, base64. */
+  render: string
+  renderWidth: number
+  renderHeight: number
+  /** RGBA, base64; it is encoded as a PNG and read back the way a reference JPEG is read. */
+  reference: string
+  referenceWidth: number
+  referenceHeight: number
+  longEdge: number
+}
 
 /** Camera neutral of DSC01985 (Lightroom "As Shot" 3000 K), used for synthetic patches with the real profile. */
 const PATCH_NEUTRAL: [number, number, number] = [0.5438, 1, 0.3716]
@@ -242,27 +253,6 @@ const settingsOf = (packet: string): LookSettings => {
   return { values: f.values, flags: f.flags, curves: f.curves }
 }
 
-/** Every renderer parameter that differs between two layers (numbers to 1e-5), described for a report. */
-function layerDifferences(path: string, a: unknown, b: unknown, out: string[]): void {
-  if (a instanceof Float32Array && b instanceof Float32Array) {
-    let count = 0
-    let largest = 0
-    a.forEach((v, i) => {
-      const d = Math.abs(v - b[i])
-      if (d > 1e-5) count++
-      largest = Math.max(largest, d)
-    })
-    if (count > 0) out.push(`${path}: ${count} of ${a.length} entries differ (largest ${largest.toFixed(4)})`)
-  } else if (typeof a === 'number' && typeof b === 'number') {
-    if (Math.abs(a - b) > 1e-5) out.push(`${path}: ${a} from the settings files, ${b} in the export`)
-  } else if (a && b && typeof a === 'object' && typeof b === 'object') {
-    const keys = new Set([...Object.keys(a), ...Object.keys(b)])
-    for (const k of keys) layerDifferences(`${path}.${k}`, (a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], out)
-  } else if (a !== b) {
-    out.push(`${path}: ${String(a)} from the settings files, ${String(b)} in the export`)
-  }
-}
-
 /** The look and film profile of a comparison, and how their settings differ from those the export lists. */
 function lookOfSpec(spec: CompareSpec): { look: Look | null; profile: StoredProfile | null; tableId: string | null; mismatches: string[] } {
   const mismatches: string[] = []
@@ -299,45 +289,15 @@ function checkOf(spec: CompareSpec): SettingsCheck & { built: ReturnType<typeof 
   }
 }
 
-/** Averages each factor x factor block of an RGBA image (alpha set to 255). */
-function boxDownscale(rgba: Uint8Array | Uint8ClampedArray, width: number, height: number, factor: number): Uint8Array {
-  const w = width / factor
-  const h = height / factor
-  if (!Number.isInteger(w) || !Number.isInteger(h)) throw new Error(`${width}x${height} does not divide by ${factor}`)
-  const out = new Uint8Array(w * h * 4)
-  const n = factor * factor
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const o = (y * w + x) * 4
-      for (let c = 0; c < 3; c++) {
-        let sum = 0
-        for (let dy = 0; dy < factor; dy++) {
-          const row = ((y * factor + dy) * width + x * factor) * 4 + c
-          for (let dx = 0; dx < factor; dx++) sum += rgba[row + dx * 4]
-        }
-        out[o + c] = Math.round(sum / n)
-      }
-      out[o + 3] = 255
-    }
-  return out
-}
-
-/** The downscale factor that brings width x height to the long edge, which must be a whole number. */
-function factorFor(width: number, height: number, longEdge: number, what: string): number {
-  const factor = Math.max(width, height) / longEdge
-  if (!Number.isInteger(factor)) throw new Error(`${what} is ${width}x${height}: no whole downscale factor to a long edge of ${longEdge}`)
-  return factor
-}
-
 async function fetchSample(name: string): Promise<Response> {
   const response = await fetch(`/samples/${encodeURIComponent(name)}`)
   if (!response.ok) throw new Error(`sample ${name}: HTTP ${response.status}`)
   return response
 }
 
-/** A JPEG's sRGB values as they are in the file (no colour management), orientation applied. */
-async function readJpeg(name: string): Promise<{ width: number; height: number; rgba: Uint8ClampedArray }> {
-  const bitmap = await createImageBitmap(await (await fetchSample(name)).blob(), { colorSpaceConversion: 'none', imageOrientation: 'from-image' })
+/** An encoded image's sRGB values as they are in the file (no colour management), orientation applied. */
+async function readImageBlob(blob: Blob): Promise<RgbaImage> {
+  const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', imageOrientation: 'from-image' })
   const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
   const context = canvas.getContext('2d', { colorSpace: 'srgb', willReadFrequently: true })
   if (!context) throw new Error('no 2D canvas')
@@ -350,6 +310,20 @@ const harness = {
   /** The tuning constants in effect (tools/compare/run.mjs may override them through Vite). */
   tuning(): Record<string, number> {
     return Object.fromEntries(Object.entries(tuning).filter(([, v]) => typeof v === 'number')) as Record<string, number>
+  },
+
+  /**
+   * Measures a synthetic pair through the code compareSample uses after rendering: the reference goes through PNG
+   * encoding and readImageBlob, then measureImages; side is the RGBA of the side-by-side image and sidePng that image
+   * read back from its PNG.
+   */
+  async measureSynthetic(spec: SyntheticMeasureSpec): Promise<Omit<CompareResult, keyof SettingsCheck | 'renderSize' | 'referenceSize' | 'png'> & { side: string; sidePng: string }> {
+    const referencePng = await toPngBase64(fromBase64(spec.reference), spec.referenceWidth, spec.referenceHeight)
+    const reference = await readImageBlob(new Blob([fromBase64(referencePng) as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+    const m = measureImages({ rgba: fromBase64(spec.render), width: spec.renderWidth, height: spec.renderHeight }, reference, spec.longEdge)
+    const png = await toPngBase64(m.side, m.width * 3, m.height)
+    const back = await readImageBlob(new Blob([fromBase64(png) as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
+    return { width: m.width, height: m.height, mean: m.mean, p95: m.p95, meanLightness: m.meanLightness, side: toBase64(m.side), sidePng: toBase64(new Uint8Array(back.rgba)) }
   },
 
   /** Reads the look and film profile of a comparison and checks them against the export, without rendering. */
@@ -380,38 +354,18 @@ const harness = {
     } finally {
       renderer.destroy()
     }
-    const render = boxDownscale(rendered, width, height, factorFor(width, height, spec.longEdge, 'the render'))
-
-    const reference = await readJpeg(spec.reference)
-    const referenceSmall = boxDownscale(reference.rgba, reference.width, reference.height, factorFor(reference.width, reference.height, spec.longEdge, 'the reference'))
-    const outWidth = (width * spec.longEdge) / Math.max(width, height)
-    const outHeight = (height * spec.longEdge) / Math.max(width, height)
-    if (referenceSmall.length !== render.length) {
-      throw new Error(`the reference (${reference.width}x${reference.height}) and the render (${width}x${height}) differ in shape`)
-    }
-    const difference = compareImages(render, referenceSmall, outWidth, outHeight)
-
-    const side = new Uint8Array(outWidth * 3 * outHeight * 4)
-    for (let y = 0; y < outHeight; y++)
-      for (let x = 0; x < outWidth; x++) {
-        const i = (y * outWidth + x) * 4
-        const row = y * outWidth * 3
-        side.set(render.subarray(i, i + 4), (row + x) * 4)
-        side.set(referenceSmall.subarray(i, i + 4), (row + outWidth + x) * 4)
-        const v = Math.round(Math.min(1, difference.deltaE[y * outWidth + x] / DELTA_E_MAP_FULL) * 255)
-        side.set([v, v, v, 255], (row + 2 * outWidth + x) * 4)
-      }
-
+    const reference = await readImageBlob(await (await fetchSample(spec.reference)).blob())
+    const m = measureImages({ rgba: rendered, width, height }, reference, spec.longEdge)
     return {
       ...check,
-      width: outWidth,
-      height: outHeight,
+      width: m.width,
+      height: m.height,
       renderSize: [width, height],
       referenceSize: [reference.width, reference.height],
-      mean: difference.mean,
-      p95: difference.p95,
-      meanLightness: difference.meanLightness,
-      png: await toPngBase64(side, outWidth * 3, outHeight),
+      mean: m.mean,
+      p95: m.p95,
+      meanLightness: m.meanLightness,
+      png: await toPngBase64(m.side, m.width * 3, m.height),
     }
   },
 

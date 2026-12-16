@@ -16,8 +16,8 @@
 // copy of the latest report as report.json. Exit code 1 when a reference could not be measured.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { parseArgs } from 'node:util'
 import { local, root, withHarness } from '../../tests/gpu/serve.mjs'
+import { overrideTuning, parseCompareArgs, tuningConstantNames } from './options.mjs'
 import { readExportSettingsFile, readLook } from './readExportSettings.mjs'
 import { tableDigest } from './tableDigest.mjs'
 
@@ -25,51 +25,27 @@ const LONG_EDGE = 1376
 const CINEMA_GROUP = "RNI CINEMA · Fotografia d'autore"
 const OUT_DIR = join(root, 'samples', 'compare')
 const TUNING_PATH = join(root, 'src', 'engine', 'tuning.ts')
-const EXTRA_EXPOSURE = 'extraExposure'
 
 function fail(message) {
   console.error(message)
   process.exit(2)
 }
 
-const { values: args } = parseArgs({
-  options: {
-    order: { type: 'string' },
-    'table-position': { type: 'string' },
-    seed: { type: 'string' },
-    set: { type: 'string', multiple: true, default: [] },
-    refs: { type: 'string', default: 'all' },
-    label: { type: 'string' },
-    'allow-mismatch': { type: 'boolean', default: false },
-  },
-})
-if (args.order && !['lookFirst', 'profileFirst'].includes(args.order)) fail(`--order: lookFirst or profileFirst, not ${args.order}`)
-if (args['table-position'] && !['afterLayers', 'betweenLayers'].includes(args['table-position'])) {
-  fail(`--table-position: afterLayers or betweenLayers, not ${args['table-position']}`)
+const TUNING_SOURCE = readFileSync(TUNING_PATH, 'utf8')
+let args
+try {
+  args = parseCompareArgs(process.argv.slice(2), tuningConstantNames(TUNING_SOURCE))
+} catch (e) {
+  fail(e instanceof Error ? e.message : String(e))
 }
-if (!['all', 'base', 'looks'].includes(args.refs)) fail(`--refs: all, base or looks, not ${args.refs}`)
-if (args.seed !== undefined && !Number.isInteger(Number(args.seed))) fail(`--seed: an integer, not ${args.seed}`)
-
-const tuningNames = new Set([...readFileSync(TUNING_PATH, 'utf8').matchAll(/^export const (\w+) =/gm)].map((m) => m[1]))
-const overrides = {}
-let extraExposure = 0
-for (const item of args.set) {
-  const m = /^(\w+)=(.+)$/.exec(item)
-  const value = m ? Number(m[2]) : NaN
-  if (!m || !Number.isFinite(value)) fail(`--set ${item}: expected KEY=NUMBER`)
-  if (m[1] === EXTRA_EXPOSURE) extraExposure = value
-  else if (tuningNames.has(m[1])) overrides[m[1]] = value
-  else fail(`--set ${m[1]}: not a constant of src/engine/tuning.ts nor ${EXTRA_EXPOSURE}`)
-}
+const { options, overrides, extraExposure, label } = args
 
 /** Replaces the values of overridden constants in tuning.ts as Vite serves it. */
 const tuningPlugin = {
   name: 'compare-tuning-overrides',
   enforce: 'pre',
   transform(code, id) {
-    if (!id.replaceAll('\\', '/').endsWith('/src/engine/tuning.ts')) return null
-    for (const [key, value] of Object.entries(overrides)) code = code.replace(new RegExp(`^(export const ${key} =)[^\\n]*`, 'm'), `$1 ${value}`)
-    return code
+    return id.replaceAll('\\', '/').endsWith('/src/engine/tuning.ts') ? overrideTuning(code, overrides) : null
   },
 }
 
@@ -132,11 +108,6 @@ async function main() {
   if (refs.length === 0) fail(`no ${args.refs === 'all' ? '' : args.refs + ' '}references in ${local.samplesDir}`)
 
   const index = indexSettingsFiles()
-  const options = {
-    ...(args.order && { order: args.order }),
-    ...(args['table-position'] && { tablePosition: args['table-position'] }),
-    ...(args.seed !== undefined && { seed: Number(args.seed) }),
-  }
 
   const rows = []
   const report = await withHarness(
@@ -207,7 +178,7 @@ async function main() {
           }
           row.problems.push(...check.mismatches)
 
-          if (row.problems.length > 0 && !args['allow-mismatch']) {
+          if (row.problems.length > 0 && !args.allowMismatch) {
             row.status = 'not measured'
             continue
           }
@@ -271,9 +242,6 @@ async function main() {
   if (rows.some((r) => r.mean === undefined)) process.exitCode = 1
 }
 
-const label =
-  args.label ??
-  [args.order ?? 'defaultOrder', args['table-position'] ?? 'defaultTable', ...Object.entries({ ...overrides, ...(extraExposure ? { [EXTRA_EXPOSURE]: extraExposure } : {}) }).map(([k, v]) => `${k}=${v}`)].join('-')
 const outDir = join(OUT_DIR, label)
 mkdirSync(outDir, { recursive: true })
 await main()
