@@ -13,7 +13,7 @@ import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domai
 import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
-import { exportJpeg } from '../engine/export/exportJpeg'
+import { EXPORT_TILE, exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
 import * as tuning from '../engine/tuning'
 import { EXPOSURE_STOPS_PER_UNIT } from '../engine/tuning'
@@ -373,6 +373,46 @@ const harness = {
     const m = measureImages(exported, preview, options.longEdge ?? Math.max(width, height))
     const second = await readImageBlob(await exportJpeg(bytes, recipe, camera))
     return { width: exported.width, height: exported.height, mean: m.mean, p95: m.p95, again: [second.width, second.height], bytes: blob.size, ms }
+  },
+
+  /**
+   * Exports a RAW file (no look, no camera profile) while the WebGL context is lost inside the read-back of tile
+   * loseAt (1-based), as a phone may lose it under memory pressure. The export must reject. When it resolves instead,
+   * lastTileMean is the mean of the JPEG's last tile column (all channels, 0 to 255), to show what was delivered.
+   */
+  async exportWithContextLoss(source: { base64: string }, loseAt: number): Promise<{ rejected: boolean; name?: string; message?: string; lastTileMean?: number; lost: boolean }> {
+    const bytes = fromBase64(source.base64).buffer as ArrayBuffer
+    const { recipe } = buildRecipe(null, null)
+    const proto = WebGL2RenderingContext.prototype
+    const original = proto.readPixels
+    let calls = 0
+    let lost = false
+    proto.readPixels = function (this: WebGL2RenderingContext, ...args: unknown[]) {
+      if (++calls === loseAt) {
+        this.getExtension('WEBGL_lose_context')?.loseContext()
+        lost = this.isContextLost()
+      }
+      return (original as (...a: unknown[]) => void).apply(this, args)
+    } as typeof proto.readPixels
+    try {
+      const blob = await exportJpeg(bytes, recipe, null)
+      const img = await readImageBlob(blob)
+      const from = Math.floor((img.width - 1) / EXPORT_TILE) * EXPORT_TILE
+      let sum = 0
+      let n = 0
+      for (let y = 0; y < img.height; y++) {
+        for (let x = from; x < img.width; x++) {
+          const i = (y * img.width + x) * 4
+          sum += img.rgba[i] + img.rgba[i + 1] + img.rgba[i + 2]
+          n += 3
+        }
+      }
+      return { rejected: false, lastTileMean: sum / n, lost }
+    } catch (e) {
+      return { rejected: true, name: e instanceof Error ? e.name : '', message: e instanceof Error ? e.message : String(e), lost }
+    } finally {
+      proto.readPixels = original
+    }
   },
 
   /** Reads the look and film profile of a comparison and checks them against the export, without rendering. */

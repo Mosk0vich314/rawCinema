@@ -43,6 +43,14 @@ export class RendererUnavailable extends Error {
   }
 }
 
+/** The WebGL context was lost (the browser reclaimed the GPU, for example under memory pressure). */
+export class ContextLost extends Error {
+  constructor(message = 'the WebGL context is lost') {
+    super(message)
+    this.name = 'ContextLost'
+  }
+}
+
 export interface RenderView {
   /** Area of the image to render, in image pixels. */
   x: number
@@ -70,8 +78,13 @@ export interface Renderer {
   setRecipe(r: RenderRecipe): void
   /** Renders the view (the whole image at its own size by default) and shows it on the canvas. */
   render(view?: RenderView): void
-  /** RGBA, sRGB encoded, of the last render; rows top to bottom. */
+  /**
+   * RGBA, sRGB encoded, of the last render; rows top to bottom. Throws ContextLost when the context is lost before or
+   * during the read: a lost context reads zeros without any error, and its lost event arrives only later.
+   */
   readPixels(): Uint8Array
+  /** True from the moment the context is lost, before its asynchronous webglcontextlost event. */
+  isContextLost(): boolean
   onContextRestored(cb: () => void): void
   destroy(): void
 }
@@ -575,7 +588,8 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
 
     render(view) {
       if (!image) throw new Error('render() before setImage()')
-      if (!resources) return // context lost: onContextRestored tells the caller when to render again
+      // Context lost: onContextRestored tells the caller when to render again.
+      if (!resources || gl.isContextLost()) return
       const v = view ?? { x: 0, y: 0, width: image.width, height: image.height, outWidth: image.width, outHeight: image.height }
       const r = resources
       gl.bindVertexArray(r.vao)
@@ -608,13 +622,19 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     },
 
     readPixels() {
-      const target = resources?.outputTarget
-      if (!target) throw new Error(resources ? 'readPixels() before render()' : 'the WebGL context is lost')
+      if (!resources || gl.isContextLost()) throw new ContextLost()
+      const target = resources.outputTarget
+      if (!target) throw new Error('readPixels() before render()')
       const pixels = new Uint8Array(target.width * target.height * 4)
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.framebuffer)
       gl.readPixels(0, 0, target.width, target.height, gl.RGBA, gl.UNSIGNED_BYTE, pixels)
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null)
+      if (gl.isContextLost()) throw new ContextLost('the WebGL context was lost while reading the pixels')
       return pixels
+    },
+
+    isContextLost() {
+      return gl.isContextLost()
     },
 
     onContextRestored(cb) {

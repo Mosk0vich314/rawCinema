@@ -8,7 +8,7 @@
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import { decodeRaw } from '../decode/decoder'
-import { createRenderer } from '../gl/renderer'
+import { ContextLost, createRenderer } from '../gl/renderer'
 import { planTiles } from './tiles'
 
 /** Long edge of the square tiles: two RGBA16F targets and one RGBA8 target of this size are about 80 MB. */
@@ -58,6 +58,8 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
       renderer.render({ x: crop.left + tile.x, y: crop.top + tile.y, width: tile.width, height: tile.height, outWidth: tile.width, outHeight: tile.height })
       const rgba = renderer.readPixels()
       context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer, rgba.byteOffset, rgba.byteLength), tile.width, tile.height), tile.x, tile.y)
+      // A context lost after this tile's read-back would leave the next tiles unrendered; the export fails instead.
+      if (renderer.isContextLost()) throw new ContextLost('the WebGL context was lost during the export')
       progress(DECODED + ((RENDERED - DECODED) * (i + 1)) / tiles.length)
       await nextFrame()
     }

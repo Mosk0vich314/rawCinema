@@ -20,6 +20,7 @@ const UNSUPPORTED_TABLE = 'La tabella colori del profilo pellicola non è suppor
 const CORRUPT_TABLE = 'La tabella colori del profilo pellicola è illeggibile: il look è reso senza la sua pellicola. Reimporta il profilo.'
 const DECODE_FAILED = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
 const NO_WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
+const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
 
 interface Photo {
   name: string
@@ -67,6 +68,7 @@ function messageOf(e: unknown): string {
   const name = e instanceof Error || e instanceof DOMException ? e.name : ''
   if (name === 'DecodeError') return DECODE_FAILED
   if (name === 'RendererUnavailable') return NO_WEBGL
+  if (name === 'ContextLost') return GPU_LOST
   return `Errore: ${e instanceof Error ? e.message : String(e)}`
 }
 

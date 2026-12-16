@@ -6,7 +6,7 @@ import { buildDcp, profileTags } from '../domain/dcp/dcp.testutil'
 import type { Look } from '../domain/look/look'
 import { DecodeError, decodeRaw, type RawImage } from '../engine/decode/decoder'
 import { exportJpeg } from '../engine/export/exportJpeg'
-import { createRenderer, RendererUnavailable, type Renderer } from '../engine/gl/renderer'
+import { ContextLost, createRenderer, RendererUnavailable, type Renderer } from '../engine/gl/renderer'
 import { Workbench } from './Workbench'
 
 vi.mock('../engine/decode/decoder', async (importOriginal) => ({
@@ -24,6 +24,7 @@ const MISSING = 'Profilo pellicola mancante: il look è reso senza la sua pellic
 const DECODE = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
 const WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const MODEL = 'Sony ILCE-6700'
+const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
 
 const image = (): RawImage => ({
   width: 8,
@@ -73,6 +74,7 @@ beforeEach(async () => {
     setRecipe: vi.fn(),
     render: vi.fn(),
     readPixels: vi.fn(),
+    isContextLost: vi.fn(() => false),
     onContextRestored: vi.fn(),
     destroy: vi.fn(),
   }
@@ -186,6 +188,18 @@ describe('Workbench', () => {
     // The half-size image was released before the export and the preview reopened after it.
     expect(renderer.destroy).toHaveBeenCalled()
     expect(decodeRaw).toHaveBeenCalledTimes(2)
+  })
+
+  it('says in Italian that the export failed when the graphics context is lost, and reopens the preview', async () => {
+    vi.mocked(exportJpeg).mockRejectedValue(new ContextLost('the WebGL context was lost during the export'))
+    render(<Workbench />)
+    await openPhoto()
+    await act(async () => fireEvent.click(exportButton()))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(`Esportazione non riuscita. ${GPU_LOST}`)
+    expect(screen.queryByText(/JPEG pronto/)).toBeNull()
+    expect(decodeRaw).toHaveBeenCalledTimes(2)
+    expect(exportButton()).toBeEnabled()
   })
 
   it('downloads the JPEG when the browser cannot share files', async () => {

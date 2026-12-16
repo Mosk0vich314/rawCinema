@@ -39,6 +39,21 @@ test('a synthetic raw file larger than one tile exports at full size and matches
   })
 })
 
+test('a WebGL context lost during the export makes the export fail instead of delivering black tiles', { timeout: 300000 }, async () => {
+  // 2600 x 1800: two tiles. A loss inside the first read-back is followed by a render of the second tile; a loss inside
+  // the last read-back is followed by nothing but the JPEG encoding.
+  const [width, height, black, white] = [2600, 1800, 512, 16383]
+  const dng = syntheticDng({ width, height, black, white, value: (row, col) => Math.round(black + (white - black) * (0.3 + 0.2 * ((row + col) % 2))) })
+  await withHarness(async (page) => {
+    for (const loseAt of [2, 1]) {
+      const result = await page.evaluate(([b64, n]) => window.__harness.exportWithContextLoss({ base64: b64 }, n), [dng.toString('base64'), loseAt])
+      assert.ok(result.lost, `the context was lost at read-back ${loseAt}`)
+      assert.ok(result.rejected, `loss at read-back ${loseAt}: the export resolved; mean of its last tile ${result.lastTileMean}`)
+      assert.equal(result.name, 'ContextLost', `loss at read-back ${loseAt}: ${result.name}: ${result.message}`)
+    }
+  })
+})
+
 test('DSC02047 exports at 5504x4128 and matches its half-size preview', { skip: samplePath(ARW) ? false : `needs tools/local.json with ${ARW}`, timeout: 600000 }, async () => {
   await withHarness(async (page) => {
     const result = await exportCompare(page, ARW, { longEdge: REAL_LONG_EDGE })
