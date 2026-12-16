@@ -10,6 +10,21 @@ session that is still open. There are no build, lint or test commands, and the p
 
 Update this file once a stack exists (commands, architecture). Do not add commands here before they work.
 
+## Commands and layout (stage 1 scaffold)
+
+The web app now exists at the repository root (the earlier statement that there is no code is superseded).
+
+- `npm run dev`, `npm test` (Vitest, jsdom), `npm run typecheck`, `npm run build` (`tsc -b && vite build`, writes
+  `dist/` with `manifest.webmanifest` and `sw.js`), `npm run preview`.
+- `npm run test:gpu` (`node --test tests/gpu/`), `npm run compare` (`tools/compare/run.mjs`) and `npm run e2e`
+  (`tests/e2e/smoke.mjs`) are declared but their files arrive with later tasks of the stage 1 plan.
+- Layout: `src/domain` (pure logic), `src/engine` (rendering; every constant approximating an Adobe slider lives in
+  `src/engine/tuning.ts`), `src/data` (storage and import), `src/ui` (screens). `spikes/` is throwaway.
+- Vite `base` is `/rawCinema/`; `libraw-wasm` is excluded from `optimizeDeps` and workers use ES module format.
+- Real files are read only through the git-ignored `tools/local.json` (shape in `tools/local.example.json`: `rniDir`,
+  `presetsDir`, `dcpPath`, `samplesDir`; the locations are listed above). Tests that need them skip themselves when it
+  is missing, so `npm test` passes on a clean clone. Never copy those files or text from them into the repository.
+
 ## What the project is
 
 A personal app for editing RAW photos on the phone with cinematic "look" presets: open a RAW file, apply a look,
