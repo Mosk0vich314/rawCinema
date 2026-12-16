@@ -43,7 +43,10 @@ function curveOf(desc: Element, local: string): CurvePoints | undefined {
     const [x, y] = (li.textContent ?? '').split(',').map((s) => Number(s.trim()))
     return [x, y] as [number, number]
   })
-  if (points.length === 0 || points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) return undefined
+  if (points.length === 0 || points.some(([x, y]) => !Number.isFinite(x) || !Number.isFinite(y))) {
+    // A corrupt curve must not pass as "no curve": that would silently render the photo unmodified.
+    throw new Error(`malformed tone curve crs:${local}`)
+  }
   return points.every(([x, y]) => x === y) ? undefined : points
 }
 

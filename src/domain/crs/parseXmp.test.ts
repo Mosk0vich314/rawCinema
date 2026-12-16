@@ -80,6 +80,14 @@ describe('parseCrsXmp', () => {
     expect(f.values).not.toHaveProperty('RGBTable')
   })
 
+  it('throws on a malformed tone curve instead of treating it as absent', () => {
+    const withCurve = (pts: string[]) =>
+      `${HEAD}<rdf:Description rdf:about="" crs:PresetType="Normal">${curve('ToneCurvePV2012', pts)}</rdf:Description>${TAIL}`
+    expect(() => parseCrsXmp(withCurve(['0, 0', 'abc, 10', '255, 255']))).toThrow(/malformed tone curve crs:ToneCurvePV2012/)
+    expect(() => parseCrsXmp(withCurve(['0, 0', '128', '255, 255']))).toThrow(/malformed tone curve/)
+    expect(() => parseCrsXmp(withCurve([]))).toThrow(/malformed tone curve/)
+  })
+
   it('accepts an XMP packet wrapper', () => {
     const wrapped = `<?xpacket begin="" id="W5M0MpCehiHzreSzNTczkc9d"?>${NORMAL}<?xpacket end="w"?>`
     expect(parseCrsXmp(wrapped).name).toBe('1972 · Titolo Finto')
