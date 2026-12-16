@@ -1,6 +1,6 @@
 # rawCinema: design
 
-Date: 2026-12-16. Status: draft for the user's approval. `rawCinema` is a working name.
+Date: 2026-12-16. Status: approved by the user on 2026-12-16. `rawCinema` is a working name.
 
 Statements marked **[user]** were decided by the user. Statements marked **[call]** are Claude's choices that the
 user has not explicitly confirmed and can overrule. Statements marked **[verify]** are assumptions not yet checked.
