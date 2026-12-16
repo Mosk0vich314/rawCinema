@@ -104,6 +104,10 @@ export interface ExportComparison {
   bytes: number
   /** Time of the first export. */
   ms: number
+  /** With a look: mean CIEDE2000 between the preview with the look and without it, at the compared size. */
+  lookEffect?: number
+  /** The export against a one-piece render of the full-size decode encoded the same way (exportCompare's single). */
+  single?: { identical: boolean; maxDiff: number; differing: number; mean: number; p95: number }
 }
 
 export interface SampleOptions {
@@ -323,6 +327,46 @@ async function readImageBlob(blob: Blob): Promise<RgbaImage> {
   return { width: canvas.width, height: canvas.height, rgba: context.getImageData(0, 0, canvas.width, canvas.height).data }
 }
 
+/**
+ * Renders the camera's framing of the full-size decode of bytes in one piece, encodes it as exportJpeg does (2D
+ * canvas, JPEG 0.95) and compares it with the export: identical bytes, largest channel difference, number of
+ * differing channel values, and CIEDE2000 at full size.
+ */
+async function singlePieceAgainst(exportBlob: Blob, exported: RgbaImage, bytes: ArrayBuffer, recipe: RenderRecipe, camera: CameraTransform | null) {
+  const full = await decodeRaw(bytes.slice(0), { half: false })
+  const { left, top, width, height } = full.crop
+  const renderer = createRenderer(document.createElement('canvas'))
+  let rgba: Uint8Array
+  try {
+    renderer.setImage(full)
+    renderer.setCamera(camera)
+    renderer.setRecipe(recipe)
+    renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
+    rgba = renderer.readPixels()
+  } finally {
+    renderer.destroy()
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  canvas.getContext('2d')!.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer), width, height), 0, 0)
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95))
+  if (!blob) throw new Error('could not encode the one-piece render')
+  const a = new Uint8Array(await exportBlob.arrayBuffer())
+  const b = new Uint8Array(await blob.arrayBuffer())
+  const identical = a.length === b.length && a.every((v, i) => v === b[i])
+  const one = await readImageBlob(blob)
+  let maxDiff = 0
+  let differing = 0
+  for (let i = 0; i < one.rgba.length; i++) {
+    if (i % 4 === 3) continue
+    const d = Math.abs(one.rgba[i] - exported.rgba[i])
+    if (d > 0) differing++
+    if (d > maxDiff) maxDiff = d  }
+  const m = measureImages(exported, one, Math.max(width, height))
+  return { identical, maxDiff, differing, mean: m.mean, p95: m.p95 }
+}
+
 const harness = {
   /** The tuning constants in effect (tools/compare/run.mjs may override them through Vite). */
   tuning(): Record<string, number> {
@@ -344,24 +388,36 @@ const harness = {
   },
 
   /**
-   * Exports a RAW file with no look (exportJpeg) and compares the JPEG with the half-size preview of the same file,
-   * then exports it once more. source: a file in /samples/ or a whole file as base64; longEdge: the size both are
-   * compared at (by default the preview's own).
+   * Exports a RAW file (exportJpeg) and compares the JPEG with the half-size preview of the same file, then exports it
+   * once more. source: a file in /samples/ or a whole file as base64; longEdge: the size both are compared at (by
+   * default the preview's own); look: the recipe (no look by default); single: also render the full-size decode in
+   * one piece, encode it as the export does and compare the two JPEGs at full size.
    */
-  async exportCompare(source: string | { base64: string }, options: { camera?: 'identity'; longEdge?: number } = {}): Promise<ExportComparison> {
+  async exportCompare(
+    source: string | { base64: string },
+    options: { camera?: 'identity'; longEdge?: number; look?: Parameters<typeof recipeOf>[0]; single?: boolean } = {},
+  ): Promise<ExportComparison> {
     const bytes = typeof source === 'string' ? await (await fetchSample(source)).arrayBuffer() : (fromBase64(source.base64).buffer as ArrayBuffer)
-    const { recipe } = buildRecipe(null, null)
+    const recipe = options.look ? recipeOf(options.look) : buildRecipe(null, null).recipe
     const half = await decodeRaw(bytes.slice(0), { half: true })
     const camera = await cameraFor(options.camera, half.neutral)
     const { left, top, width, height } = half.crop
     const renderer = createRenderer(document.createElement('canvas'))
     let preview: RgbaImage
+    let lookEffect: number | undefined
     try {
       renderer.setImage(half)
       renderer.setCamera(camera)
       renderer.setRecipe(recipe)
       renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
       preview = { rgba: renderer.readPixels(), width, height }
+      if (options.look) {
+        // How far the look moves the preview, measured as the export is: what a defect in the look could hide in.
+        renderer.setRecipe(buildRecipe(null, null).recipe)
+        renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
+        const plain = { rgba: renderer.readPixels(), width, height }
+        lookEffect = measureImages(preview, plain, options.longEdge ?? Math.max(width, height)).mean
+      }
     } finally {
       renderer.destroy()
     }
@@ -372,7 +428,8 @@ const harness = {
     const exported = await readImageBlob(blob)
     const m = measureImages(exported, preview, options.longEdge ?? Math.max(width, height))
     const second = await readImageBlob(await exportJpeg(bytes, recipe, camera))
-    return { width: exported.width, height: exported.height, mean: m.mean, p95: m.p95, again: [second.width, second.height], bytes: blob.size, ms }
+    const single = options.single ? await singlePieceAgainst(blob, exported, bytes, recipe, camera) : undefined
+    return { width: exported.width, height: exported.height, mean: m.mean, p95: m.p95, again: [second.width, second.height], bytes: blob.size, ms, single, lookEffect }
   },
 
   /**

@@ -179,7 +179,8 @@ vec3 detail(vec3 c, float local, float gain) {
 
 void main() {
   vec3 linear = clamp(texelFetch(u_input, ivec2(gl_FragCoord.xy), 0).rgb, 0.0, 1.0);
-  vec2 uv = (u_view.xy + gl_FragCoord.xy / u_outSize * u_view.zw) / u_imageSize;
+  // Scale first: at scale 1 it is exactly 1, so a tile and a one-piece render compute the same image position.
+  vec2 uv = (u_view.xy + gl_FragCoord.xy * (u_view.zw / u_outSize)) / u_imageSize;
   if (u_highlightsStops != 0.0 || u_shadowsStops != 0.0) {
     float local = texture(u_coarseMap, uv).r;
     float stops = u_highlightsStops * smoothstep(u_toneZones.x, 1.0, local) + u_shadowsStops * (1.0 - smoothstep(0.0, u_toneZones.y, local));

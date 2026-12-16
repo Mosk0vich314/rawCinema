@@ -139,7 +139,8 @@ vec3 rgbTone(vec3 rgb) {
 }
 
 void main() {
-  vec2 point = u_view.xy + gl_FragCoord.xy / u_outSize * u_view.zw;
+  // Scale first: at scale 1 it is exactly 1, so a tile and a one-piece render compute the same image position.
+  vec2 point = u_view.xy + gl_FragCoord.xy * (u_view.zw / u_outSize);
   vec3 rgb = clamp(u_cameraToProPhoto * sampleSource(point), 0.0, 1.0);
   if (u_hueSatEnabled) rgb = hueSatMap(rgb, u_hueSat, u_hueSatDims);
   rgb = clamp(rgb * u_exposureGain, 0.0, 1.0);

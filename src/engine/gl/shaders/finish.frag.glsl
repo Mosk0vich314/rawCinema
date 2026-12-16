@@ -79,7 +79,8 @@ float grain(vec2 point) {
 }
 
 void main() {
-  vec2 point = u_view.xy + gl_FragCoord.xy / u_outSize * u_view.zw;
+  // Scale first: at scale 1 it is exactly 1, so a tile and a one-piece render compute the same image position.
+  vec2 point = u_view.xy + gl_FragCoord.xy * (u_view.zw / u_outSize);
   vec3 linear = texelFetch(u_input, ivec2(gl_FragCoord.xy), 0).rgb;
   if (u_vignetteStops != 0.0) linear *= exp2(u_vignetteStops * vignette(point));
   vec3 srgb = encodeSrgb(clamp(u_proPhotoToSrgb * linear, 0.0, 1.0));
