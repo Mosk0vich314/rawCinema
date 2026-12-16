@@ -23,6 +23,23 @@ Lightroom competitor. `rawCinema` is a placeholder name.
 - The platform is open: installable web app with LibRaw compiled to WebAssembly, or native Android app. It does not
   have to be a static web app. Present the approaches with a recommendation and let the user choose.
 
+## Looks to ship: the user's own "RNI CINEMA" presets
+
+The looks to carry into the app are the user's own Lightroom preset group "RNI CINEMA · Fotografia d'autore"
+(36 presets on 2026-12-16, to be extended), not the 24 older looks of `../photoManual`.
+
+- Presets (Lightroom cloud sync folder, file names are random ids, name and group are inside each file):
+  `%LOCALAPPDATA%\Adobe\Lightroom CC\Data\<id>\cr_settings`. A zip export also sits in the folder below.
+- Base profiles (purchased "RNI All Films 5 - Pro"): `~/Documents/Adobe/Lightroom RNI/RNI All Films 5 - Pro (extracted)`.
+  Do not copy these purchased files into the repository; the app is for personal use only.
+- Each preset has two layers: the user's sliders in plain text, and a reference by name and UUID to an RNI profile.
+  The RNI profile holds its own sliders (exposure, highlights, HSL, tone curve) plus a 32x32x32 colour table.
+- The colour table is readable outside Lightroom: `spikes/decode_rni_table.py` decodes it (checked on one profile).
+  Still unverified: table axis order, and how closely non-Adobe maths can match Lightroom's sliders. Compare against
+  a Lightroom export of the same RAW before claiming a match.
+
+Photos reach the phone gallery as ARW through Sony's Creators' App; the app only needs to open files from the gallery.
+
 ## Agreed order of work
 
 1. Finish the brainstorming (superpowers:brainstorming), starting from the open usage question in `HANDOFF.md`.
