@@ -19,11 +19,11 @@ const pack = () =>
 beforeEach(resetDb)
 
 describe('ImportPanel', () => {
-  it('offers a file input for zip, xmp and dcp files', () => {
+  it('offers a file input for several files of any kind', () => {
     render(<ImportPanel />)
     const input = screen.getByLabelText(LABEL)
     expect(input).toHaveAttribute('type', 'file')
-    expect(input).toHaveAttribute('accept', '.zip,.xmp,.dcp')
+    expect(input).not.toHaveAttribute('accept') // Android hides file types it does not know when a filter is set
     expect(input).toHaveAttribute('multiple')
   })
 

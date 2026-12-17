@@ -52,7 +52,9 @@ export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; o
     <section aria-label="Importazione">
       <label>
         {LABEL}
-        <input type="file" accept=".zip,.xmp,.dcp" multiple disabled={progress !== null} onChange={onChange} />
+        {/* No accept filter: Android's picker hides .dcp and .xmp (types it does not know) behind a search when
+            one is set. Files of any other kind are counted as ignored by the import. */}
+        <input type="file" multiple disabled={progress !== null} onChange={onChange} />
       </label>
       {progress && (
         <p role="status">
