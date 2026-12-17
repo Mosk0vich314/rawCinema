@@ -3,6 +3,7 @@
 import type { StoredProfile } from '../data/db'
 import { ABLATION_GROUPS, ablateRecipe, NO_ABLATION, type Ablation } from '../domain/compare/ablation'
 import type { Breakdown } from '../domain/compare/breakdown'
+import { compareImages } from '../domain/compare/ciede2000'
 import { layerDifferences } from '../domain/compare/layerDifferences'
 import { boxDownscale, factorFor, measureImages, type RgbaImage } from '../domain/compare/measure'
 import { parseCrsXmp } from '../domain/crs/parseXmp'
@@ -18,6 +19,7 @@ import { baseCurve } from '../engine/baseCurve'
 import { EXPORT_TILE, exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
 import { libRawCameraTransform } from '../engine/gl/libRawCamera'
+import { usesLocalMaps } from '../engine/gl/adjust'
 import * as tuning from '../engine/tuning'
 import { EXPOSURE_STOPS_PER_UNIT } from '../engine/tuning'
 
@@ -412,6 +414,144 @@ async function singlePieceAgainst(exportBlob: Blob, exported: RgbaImage, bytes: 
   return { identical, maxDiff, differing, mean: m.mean, p95: m.p95 }
 }
 
+
+/** One look of the Stage 2 measurement: the texts of its settings file and of its film profile's. */
+export interface BenchLook {
+  preset: string
+  profile: string | null
+}
+
+/** Times of one thumbnail, in milliseconds. */
+export interface ThumbnailTimes {
+  /** buildRecipe: layers, curve tables and the decoded colour table (the look and profile are parsed beforehand). */
+  recipe: number
+  /** renderer.setRecipe on the CPU (the GPU side of its uploads lands in render). */
+  setRecipe: number
+  /** renderer.render until the GPU is done (a one-pixel read of the canvas it was copied to). */
+  render: number
+  /** readPixels of the whole RGBA8 result, once the GPU is done. */
+  readBack: number
+  /** Copying the WebGL canvas into a 2D canvas instead (drawImage, then a one-pixel getImageData). */
+  drawImage: number
+  /** Whether a layer of the recipe reads the luminance maps, and the summed exposure of its layers (the maps' key). */
+  usesMaps: boolean
+  exposure: number
+  /** Attributed mode only: GPU time of the luminance maps (base pass at map size and blurs), of the passes at thumbnail size, and the rest of render() (blit to the canvas, state). */
+  maps?: number
+  passes?: number
+  other?: number
+  /** Attributed mode only: whether the maps were built for this look. */
+  mapsBuilt?: boolean
+}
+
+/** Area-average resampling of an interleaved image (channels values per pixel) from a source rectangle to w x h. */
+function areaResample(src: ArrayLike<number>, srcWidth: number, channels: number, rect: { left: number; top: number; width: number; height: number }, w: number, h: number): Float32Array {
+  const weights = (n: number, m: number) => {
+    // For each of m outputs: the source indices it covers and their weights (summing to 1).
+    const scale = n / m
+    return Array.from({ length: m }, (_, i) => {
+      const from = i * scale
+      const to = (i + 1) * scale
+      const list: [number, number][] = []
+      for (let s = Math.floor(from); s < Math.min(n, Math.ceil(to)); s++) list.push([s, (Math.min(to, s + 1) - Math.max(from, s)) / scale])
+      return list
+    })
+  }
+  const wx = weights(rect.width, w)
+  const wy = weights(rect.height, h)
+  const rows = new Float32Array(rect.height * w * channels)
+  for (let y = 0; y < rect.height; y++) {
+    const base = ((rect.top + y) * srcWidth + rect.left) * channels
+    for (let x = 0; x < w; x++)
+      for (const [s, k] of wx[x]) for (let c = 0; c < channels; c++) rows[(y * w + x) * channels + c] += k * src[base + s * channels + c]
+  }
+  const out = new Float32Array(w * h * channels)
+  for (let y = 0; y < h; y++)
+    for (const [s, k] of wy[y]) for (let i = 0; i < w * channels; i++) out[y * w * channels + i] += k * rows[s * w * channels + i]
+  return out
+}
+
+/** Thumbnail size of a crop at a long edge in pixels. */
+function thumbSize(crop: { width: number; height: number }, longEdge: number): [number, number] {
+  const scale = longEdge / Math.max(crop.width, crop.height)
+  return [Math.round(crop.width * scale), Math.round(crop.height * scale)]
+}
+
+/** Parsed looks and film profiles for buildRecipe, as the app stores them after an import. */
+function parseBenchLooks(looks: BenchLook[]): { look: Look; profile: StoredProfile | null }[] {
+  const now = new Date().toISOString()
+  return looks.map(({ preset, profile }) => {
+    const look = lookFromPreset(parseCrsXmp(preset), now)
+    if (profile === null) return { look, profile: null }
+    const f = parseCrsXmp(profile)
+    return { look, profile: { uuid: f.uuid, name: f.name, group: f.group, settings: { values: f.values, flags: f.flags, curves: f.curves }, tableEncoded: f.table?.encoded ?? null } }
+  })
+}
+
+/** Reads one pixel of the bound framebuffer (float or 8-bit), which waits until the GPU has drawn it. */
+function readOnePixel(gl: WebGL2RenderingContext): void {
+  const bound = gl.getParameter(gl.READ_FRAMEBUFFER_BINDING) as WebGLFramebuffer | null
+  const float = bound !== null && gl.getFramebufferAttachmentParameter(gl.READ_FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.FRAMEBUFFER_ATTACHMENT_COMPONENT_TYPE) === gl.FLOAT
+  if (float) gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, new Float32Array(4))
+  else gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4))
+}
+
+/**
+ * Instruments WebGL2 for the attributed timing: names the renderer's programs in the order createRenderer compiles
+ * them, and, while attribute() returns true, waits for the GPU before and after every draw and adds its time to the
+ * pass it belongs to (a base draw whose viewport is not the thumbnail's builds the maps). restore() undoes it. The
+ * first draw of a render also carries the GPU side of the uploads before it.
+ */
+function instrumentWebGl(outSize: () => [number, number], attribute: () => boolean) {
+  const proto = WebGL2RenderingContext.prototype
+  const original = { createProgram: proto.createProgram, useProgram: proto.useProgram, viewport: proto.viewport, drawArrays: proto.drawArrays }
+  const names = ['base', 'adjust', 'blur', 'table', 'finish']
+  const programs = new Map<WebGLProgram, string>()
+  let created = 0
+  let current = ''
+  let viewport: [number, number] = [0, 0]
+  const totals: Record<string, number> = {}
+  const counts: Record<string, number> = {}
+  proto.createProgram = function (this: WebGL2RenderingContext) {
+    const program = original.createProgram.call(this)
+    programs.set(program, names[created++ % names.length])
+    return program
+  }
+  proto.useProgram = function (this: WebGL2RenderingContext, program: WebGLProgram | null) {
+    current = (program && programs.get(program)) ?? ''
+    return original.useProgram.call(this, program)
+  }
+  proto.viewport = function (this: WebGL2RenderingContext, x: number, y: number, w: number, h: number) {
+    viewport = [w, h]
+    return original.viewport.call(this, x, y, w, h)
+  }
+  proto.drawArrays = function (this: WebGL2RenderingContext, mode: number, first: number, count: number) {
+    if (!attribute()) return original.drawArrays.call(this, mode, first, count)
+    // gl.finish() does not wait for the GPU in Chromium (observed: draws timed with it took a few microseconds); a
+    // one-pixel read of the target just drawn does, since it needs that draw's result.
+    readOnePixel(this)
+    const start = performance.now()
+    original.drawArrays.call(this, mode, first, count)
+    readOnePixel(this)
+    const [w, h] = outSize()
+    const name = current === 'base' && (viewport[0] !== w || viewport[1] !== h) ? 'mapsBase' : current
+    totals[name] = (totals[name] ?? 0) + performance.now() - start
+    counts[name] = (counts[name] ?? 0) + 1
+  }
+  return {
+    take() {
+      const t = { ...totals }
+      const c = { ...counts }
+      for (const k of Object.keys(totals)) delete totals[k]
+      for (const k of Object.keys(counts)) delete counts[k]
+      return { totals: t, counts: c }
+    },
+    restore() {
+      Object.assign(proto, original)
+    },
+  }
+}
+
 const harness = {
   /** The tuning constants in effect (tools/compare/run.mjs may override them through Vite). */
   tuning(): Record<string, number> {
@@ -567,6 +707,193 @@ const harness = {
     } finally {
       proto.readPixels = original
     }
+  },
+
+  /**
+   * Stage 2 feasibility (tools/stage2/thumbnails.mjs): renders the camera's framing of a sample through every look at
+   * each thumbnail long edge (pixels) with the renderer as it is (one renderer, setRecipe per look, the whole framing
+   * scaled down in render, readPixels), and times each step. mode 'attributed' also waits for every draw and times it
+   * by pass, which slows the render down. Also times the alternative delivery (drawImage of the
+   * WebGL canvas into a 2D canvas) and a renderer fed a reduced copy of the framing at thumbnail size.
+   */
+  async thumbnailBench(spec: { raw: string; looks: BenchLook[]; longEdges: number[]; mode: 'plain' | 'attributed' }) {
+    let out: [number, number] = [0, 0]
+    let attributing = false
+    const gpu = instrumentWebGl(() => out, () => attributing)
+    try {
+      const t0 = performance.now()
+      const bytes = await (await fetchSample(spec.raw)).arrayBuffer()
+      const fetched = performance.now()
+      const half = await decodeRaw(bytes, { half: true })
+      const decoded = performance.now()
+      const parseStart = performance.now()
+      const looks = parseBenchLooks(spec.looks)
+      const parseMs = performance.now() - parseStart
+      const camera = await cameraFor(undefined, half.neutral)
+      const probe = document.createElement('canvas').getContext('webgl2')!
+      const info = probe.getExtension('WEBGL_debug_renderer_info')
+      const gpuName = info ? String(probe.getParameter(info.UNMASKED_RENDERER_WEBGL)) : String(probe.getParameter(probe.RENDERER))
+      probe.getExtension('WEBGL_lose_context')?.loseContext()
+
+      const sizes = []
+      for (const longEdge of spec.longEdges) {
+        const [w, h] = thumbSize(half.crop, longEdge)
+        out = [w, h]
+        const view = { x: half.crop.left, y: half.crop.top, width: half.crop.width, height: half.crop.height, outWidth: w, outHeight: h }
+        const canvas = document.createElement('canvas')
+        const s0 = performance.now()
+        const renderer = createRenderer(canvas)
+        const gl = canvas.getContext('webgl2')!
+        const created = performance.now()
+        renderer.setImage(half)
+        readOnePixel(gl)
+        const imageSet = performance.now()
+        renderer.setCamera(camera)
+        const cameraSet = performance.now()
+        const thumbs: ThumbnailTimes[] = []
+        const target = document.createElement('canvas')
+        target.width = w
+        target.height = h
+        const context = target.getContext('2d')!
+        let putImageMs = 0
+        try {
+          for (const { look, profile } of looks) {
+            const a = performance.now()
+            const { recipe } = buildRecipe(look, profile)
+            const b = performance.now()
+            renderer.setRecipe(recipe)
+            const c = performance.now()
+            gpu.take()
+            attributing = spec.mode === 'attributed'
+            renderer.render(view)
+            attributing = false
+            readOnePixel(gl) // the default framebuffer, just copied from the result: waits for every pass
+            const d = performance.now()
+            const parts = gpu.take()
+            const rgba = renderer.readPixels()
+            const e = performance.now()
+            context.putImageData(new ImageData(new Uint8ClampedArray(rgba.buffer as ArrayBuffer), w, h), 0, 0)
+            putImageMs += performance.now() - e
+            // The canvas holds the render until this task ends (no preserved drawing buffer).
+            const g = performance.now()
+            context.drawImage(canvas, 0, 0)
+            context.getImageData(0, 0, 1, 1)
+            const t: ThumbnailTimes = {
+              recipe: b - a,
+              setRecipe: c - b,
+              render: d - c,
+              readBack: e - d,
+              drawImage: performance.now() - g,
+              usesMaps: recipe.layers.some(usesLocalMaps),
+              exposure: recipe.layers.reduce((s, l) => s + l.exposure, 0),
+            }
+            if (spec.mode === 'attributed') {
+              const p = parts.totals
+              t.maps = (p.mapsBase ?? 0) + (p.blur ?? 0)
+              t.passes = (p.base ?? 0) + (p.adjust ?? 0) + (p.table ?? 0) + (p.finish ?? 0)
+              t.other = t.render - t.maps - t.passes
+              t.mapsBuilt = (parts.counts.blur ?? 0) > 0
+            }
+            thumbs.push(t)
+          }
+        } finally {
+          renderer.destroy()
+        }
+
+        // A reduced copy of the framing at thumbnail size, rendered at its own size.
+        const r0 = performance.now()
+        const reducedData = Uint16Array.from(areaResample(half.data, half.width, 3, half.crop, w, h), (v) => Math.round(v))
+        const r1 = performance.now()
+        const reducedCanvas = document.createElement('canvas')
+        const reduced = createRenderer(reducedCanvas)
+            const reducedThumbs: number[] = []
+        let reducedMapsBuilt = 0
+        try {
+          reduced.setImage({ width: w, height: h, data: reducedData })
+          reduced.setCamera(camera)
+          for (const { look, profile } of looks) {
+            const a = performance.now()
+            reduced.setRecipe(buildRecipe(look, profile).recipe)
+            gpu.take()
+            attributing = spec.mode === 'attributed'
+            reduced.render()
+            attributing = false
+            if ((gpu.take().counts.blur ?? 0) > 0) reducedMapsBuilt++
+            reduced.readPixels()
+            reducedThumbs.push(performance.now() - a)
+          }
+        } finally {
+          reduced.destroy()
+        }
+        sizes.push({
+          longEdge,
+          size: [w, h],
+          setup: { createRenderer: created - s0, setImage: imageSet - created, setCamera: cameraSet - imageSet },
+          thumbs,
+          putImageMs,
+          reduced: { resampleMs: r1 - r0, perThumb: reducedThumbs, mapsBuilt: reducedMapsBuilt },
+        })
+      }
+      return {
+        gpu: gpuName,
+        userAgent: navigator.userAgent,
+        image: { width: half.width, height: half.height, crop: half.crop },
+        fetchMs: fetched - t0,
+        decodeMs: decoded - fetched,
+        parseMs,
+        sizes,
+      }
+    } finally {
+      gpu.restore()
+    }
+  },
+
+  /**
+   * Stage 2 feasibility: for each look (grain off) and thumbnail long edge, the CIEDE2000 between (a) the reference,
+   * the half-size render of the framing at its own size area-averaged down to the thumbnail, (b) the renderer's own
+   * render of the half-size image at thumbnail size, and (c) a render of a reduced copy of the framing at thumbnail
+   * size. Means and 95th percentiles per look.
+   */
+  async thumbnailQuality(spec: { raw: string; looks: BenchLook[]; longEdges: number[] }) {
+    const half = await decodeRaw(await (await fetchSample(spec.raw)).arrayBuffer(), { half: true })
+    const camera = await cameraFor(undefined, half.neutral)
+    const looks = parseBenchLooks(spec.looks)
+    const { left, top, width, height } = half.crop
+    const full = createRenderer(document.createElement('canvas'))
+    const reducedRenderers = spec.longEdges.map((longEdge) => {
+      const [w, h] = thumbSize(half.crop, longEdge)
+      const r = createRenderer(document.createElement('canvas'))
+      r.setImage({ width: w, height: h, data: Uint16Array.from(areaResample(half.data, half.width, 3, half.crop, w, h), (v) => Math.round(v)) })
+      r.setCamera(camera)
+      return { longEdge, w, h, r }
+    })
+    const rows: { look: number; longEdge: number; direct: { mean: number; p95: number }; reduced: { mean: number; p95: number }; reducedVsDirect: number }[] = []
+    try {
+      full.setImage(half)
+      full.setCamera(camera)
+      for (const [i, { look, profile }] of looks.entries()) {
+        const { recipe } = buildRecipe(look, profile)
+        for (const layer of recipe.layers) layer.grain = { ...layer.grain, amount: 0 }
+        full.setRecipe(recipe)
+        full.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
+        const big = full.readPixels()
+        for (const { longEdge, w, h, r } of reducedRenderers) {
+          const reference = Uint8Array.from(areaResample(big, width, 4, { left: 0, top: 0, width, height }, w, h), (v) => Math.round(v))
+          full.render({ x: left, y: top, width, height, outWidth: w, outHeight: h })
+          const direct = full.readPixels()
+          r.setRecipe(recipe)
+          r.render()
+          const small = r.readPixels()
+          const d = compareImages(direct, reference, w, h)
+          const s = compareImages(small, reference, w, h)
+          rows.push({ look: i, longEdge, direct: { mean: d.mean, p95: d.p95 }, reduced: { mean: s.mean, p95: s.p95 }, reducedVsDirect: compareImages(small, direct, w, h).mean })
+        }
+      }
+    } finally {
+      full.destroy()
+      for (const { r } of reducedRenderers) r.destroy()
+    }
+    return { crop: half.crop, rows }
   },
 
   /** Reads the look and film profile of a comparison and checks them against the export, without rendering. */

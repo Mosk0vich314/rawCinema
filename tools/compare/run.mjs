@@ -26,6 +26,7 @@ import { basename, join } from 'node:path'
 import { local, root, withHarness } from '../../tests/gpu/serve.mjs'
 import { overrideTuning, parseCalibrationName, parseCompareArgs, tuningConstantNames } from './options.mjs'
 import { readExportSettingsFile, readLook } from './readExportSettings.mjs'
+import { indexSettingsFiles } from './settingsIndex.mjs'
 import { tableDigest } from './tableDigest.mjs'
 
 const LONG_EDGE = 1376
@@ -58,37 +59,6 @@ const tuningPlugin = {
 
 for (const key of ['presetsDir', 'rniDir', 'samplesDir', 'dcpPath']) {
   if (!local?.[key] || !existsSync(local[key])) fail(`tools/local.json: ${key} is missing or does not exist`)
-}
-
-function xmpFiles(dir) {
-  return readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
-    e.isDirectory() ? xmpFiles(join(dir, e.name)) : e.name.toLowerCase().endsWith('.xmp') ? [join(dir, e.name)] : [],
-  )
-}
-
-const altText = (text, tag) => {
-  const li = new RegExp(`<crs:${tag}>\\s*<rdf:Alt>\\s*<rdf:li[^>]*>([^<]*)</rdf:li>`).exec(text)?.[1] ?? ''
-  return li.replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-}
-
-/** Looks (Normal presets) by title and film profiles (Look presets) by UUID; presetsDir before rniDir. */
-function indexSettingsFiles() {
-  const looks = []
-  const profiles = new Map()
-  for (const dir of [local.presetsDir, local.rniDir]) {
-    for (const path of xmpFiles(dir)) {
-      const text = readFileSync(path, 'utf8')
-      const type = /crs:PresetType="(\w+)"/.exec(text)?.[1]
-      if (type === 'Look') {
-        const uuid = /crs:UUID="(\w+)"/.exec(text)?.[1]
-        if (uuid && !profiles.has(uuid)) profiles.set(uuid, path)
-      } else if (type === 'Normal' && dir === local.presetsDir) {
-        const name = altText(text, 'Name')
-        looks.push({ path, name, title: (/^\d{4} · (.+)$/s.exec(name)?.[1] ?? name).normalize('NFC'), group: altText(text, 'Group') })
-      }
-    }
-  }
-  return { looks, profiles }
 }
 
 /** References in samplesDir: <photo>-<name>.jpg with <photo>.ARW present. */
@@ -126,7 +96,7 @@ async function main() {
   const refs = allRefs.filter((r) => wanted === null || r.kind === wanted)
   if (refs.length === 0) fail(`no ${args.refs === 'all' ? '' : args.refs + ' '}references in ${local.samplesDir}`)
 
-  const index = indexSettingsFiles()
+  const index = indexSettingsFiles(local.presetsDir, local.rniDir)
 
   const rows = []
   const report = await withHarness(

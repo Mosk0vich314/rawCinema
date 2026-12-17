@@ -59,13 +59,15 @@ async function startServer(plugins) {
 /**
  * Starts the server and a browser, opens the harness page, waits for window.__harness and calls fn(page).
  * Everything is shut down afterwards, also when fn throws. options.plugins: more Vite plugins (the comparison tool
- * uses one to override tuning constants).
+ * uses one to override tuning constants). options.launch: options for chromium.launch; by default headless Chromium
+ * renders WebGL with SwiftShader, on the CPU (observed on this PC), and tools/stage2/thumbnails.mjs passes ANGLE
+ * arguments to use the real GPU.
  */
-export async function withHarness(fn, { plugins = [] } = {}) {
+export async function withHarness(fn, { plugins = [], launch = {} } = {}) {
   const server = await startServer(plugins)
   let browser
   try {
-    browser = await chromium.launch()
+    browser = await chromium.launch(launch)
     const page = await browser.newPage()
     const errors = []
     page.on('pageerror', (e) => errors.push(e))
