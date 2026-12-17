@@ -12,7 +12,9 @@ vi.mock('libraw-wasm', () => ({
       return { width: 2, height: 1, flip: 0, camera_make: 'Sony', camera_model: 'ILCE-6700', iso_speed: 100, color_data: { cam_mul: [2048, 1024, 1536, 1024] } }
     }
     async imageData() {
-      return { width: 2, height: 1, colors: 3, bits: 16, dataSize: 12, data: new Uint16Array(6) }
+      // LibRaw's half-size output is ceil(width / 2) by ceil(height / 2).
+      const width = opened[opened.length - 1].halfSize ? 1 : 2
+      return { width, height: 1, colors: 3, bits: 16, dataSize: width * 6, data: new Uint16Array(width * 3) }
     }
     dispose() {}
   },

@@ -3,7 +3,7 @@
 
 import LibRaw from 'libraw-wasm'
 import { neutralFromCamMul } from '../../domain/dcp/cameraTransform'
-import { cropFromMetadata, type Crop } from './orient'
+import { cropFromMetadata, outputSize, type Crop } from './orient'
 
 export type { Crop } from './orient'
 
@@ -94,6 +94,11 @@ async function decode(raw: LibRaw, bytes: ArrayBuffer, half: boolean): Promise<R
     throw new DecodeError(`unexpected LibRaw output: ${img.colors} colours, ${img.bits} bits`)
   }
   if (img.data.length !== img.width * img.height * 3) throw new DecodeError('LibRaw image data has the wrong length')
+  // The crop is placed from the reported size and flip code; an output of another size would misplace it.
+  const expected = outputSize(meta, half)
+  if (img.width !== expected.width || img.height !== expected.height) {
+    throw new DecodeError(`LibRaw output ${img.width}x${img.height} for flip ${meta.flip}, expected ${expected.width}x${expected.height}`)
+  }
   if (crop.left + crop.width > img.width || crop.top + crop.height > img.height) {
     throw new DecodeError(`camera crop ${JSON.stringify(crop)} lies outside the ${img.width}x${img.height} image`)
   }

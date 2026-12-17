@@ -1,4 +1,4 @@
-import { cropFromMetadata, orientCrop } from './orient'
+import { cropFromMetadata, orientCrop, outputSize } from './orient'
 
 const W = 6240
 const H = 4168
@@ -57,12 +57,23 @@ describe('cropFromMetadata', () => {
     expect(cropFromMetadata({ width: W, height: H, flip: 0 }, false)).toEqual(full)
   })
 
-  it('gives the rotated full frame for flip 6', () => {
-    expect(cropFromMetadata({ width: W, height: H, flip: 6 }, false)).toEqual({ left: 0, top: 0, width: H, height: W })
+  // libraw-wasm 1.6.0 reports width and height after the rotation: swapped for flip 5 and 6 (tests/gpu/orientation.test.mjs).
+  it('gives the rotated full frame for flip 6, whose metadata size is already turned', () => {
+    expect(cropFromMetadata({ width: H, height: W, flip: 6 }, false)).toEqual({ left: 0, top: 0, width: H, height: W })
+    expect(cropFromMetadata({ width: H, height: W, flip: 5 }, true)).toEqual({ left: 0, top: 0, width: H / 2, height: W / 2 })
+  })
+
+  it('orients the camera crop of a portrait file at full size (flip 6 and 5)', () => {
+    expect(cropFromMetadata({ width: H, height: W, flip: 6, raw_inset_crops: [entry] }, false)).toEqual({ left: 20, top: 370, width: 4128, height: 5504 })
+    expect(cropFromMetadata({ width: H, height: W, flip: 5, raw_inset_crops: [entry] }, false)).toEqual({ left: 20, top: 366, width: 4128, height: 5504 })
+  })
+
+  it('orients a camera crop of a file rotated by 180 degrees (flip 3, metadata size not turned)', () => {
+    expect(cropFromMetadata({ width: W, height: H, flip: 3, raw_inset_crops: [entry] }, false)).toEqual({ left: 366, top: 20, width: 5504, height: 4128 })
   })
 
   it('orients a half-size camera crop', () => {
-    expect(cropFromMetadata({ width: W, height: H, flip: 6, raw_inset_crops: [entry] }, true)).toEqual({
+    expect(cropFromMetadata({ width: H, height: W, flip: 6, raw_inset_crops: [entry] }, true)).toEqual({
       left: 10,
       top: 185,
       width: 2064,
@@ -78,5 +89,18 @@ describe('cropFromMetadata', () => {
       width: W,
       height: H,
     })
+  })
+})
+
+describe('outputSize', () => {
+  it('is the reported size, halved (rounded up) for a half-size decode', () => {
+    expect(outputSize({ width: W, height: H, flip: 0 }, false)).toEqual({ width: W, height: H })
+    expect(outputSize({ width: W, height: H, flip: 3 }, true)).toEqual({ width: W / 2, height: H / 2 })
+    expect(outputSize({ width: 601, height: 401, flip: 0 }, true)).toEqual({ width: 301, height: 201 })
+  })
+
+  it('keeps the turned size libraw-wasm reports for flip 5 and 6', () => {
+    expect(outputSize({ width: H, height: W, flip: 6 }, false)).toEqual({ width: H, height: W })
+    expect(outputSize({ width: H, height: W, flip: 5 }, true)).toEqual({ width: H / 2, height: W / 2 })
   })
 })

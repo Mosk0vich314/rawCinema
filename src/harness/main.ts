@@ -4,7 +4,7 @@ import type { StoredProfile } from '../data/db'
 import { ABLATION_GROUPS, ablateRecipe, NO_ABLATION, type Ablation } from '../domain/compare/ablation'
 import type { Breakdown } from '../domain/compare/breakdown'
 import { layerDifferences } from '../domain/compare/layerDifferences'
-import { measureImages, type RgbaImage } from '../domain/compare/measure'
+import { boxDownscale, factorFor, measureImages, type RgbaImage } from '../domain/compare/measure'
 import { parseCrsXmp } from '../domain/crs/parseXmp'
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
@@ -183,6 +183,13 @@ export interface SyntheticMeasureSpec {
   referenceWidth: number
   referenceHeight: number
   longEdge: number
+}
+
+/** Size and camera crop of a decoded image. */
+interface DecodedSize {
+  width: number
+  height: number
+  crop: { left: number; top: number; width: number; height: number }
 }
 
 /** Camera neutral of DSC01985 (Lightroom "As Shot" 3000 K), used for synthetic patches with the real profile. */
@@ -480,6 +487,49 @@ const harness = {
   },
 
   /**
+   * The half-size preview of the camera's framing and the full-size export of a RAW file (no look, no camera
+   * profile), each box-downscaled to longEdge (RGBA, base64), with their sizes and the CIEDE2000 between them at that
+   * size. For the orientation checks: both must be upright and agree.
+   */
+  async previewAndExport(source: { base64: string }, longEdge: number): Promise<{
+    half: DecodedSize
+    exportSize: [number, number]
+    mean: number
+    p95: number
+    preview: string
+    exported: string
+    smallSize: [number, number]
+  }> {
+    const bytes = fromBase64(source.base64).buffer as ArrayBuffer
+    const { recipe } = buildRecipe(null, null)
+    const half = await decodeRaw(bytes.slice(0), { half: true })
+    const { left, top, width, height } = half.crop
+    const renderer = createRenderer(document.createElement('canvas'))
+    let preview: RgbaImage
+    try {
+      renderer.setImage(half)
+      renderer.setCamera(null)
+      renderer.setRecipe(recipe)
+      renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
+      preview = { rgba: renderer.readPixels(), width, height }
+    } finally {
+      renderer.destroy()
+    }
+    const exported = await readImageBlob(await exportJpeg(bytes, recipe, null))
+    const m = measureImages(exported, preview, longEdge)
+    const small = (img: RgbaImage) => toBase64(boxDownscale(img.rgba, img.width, img.height, factorFor(img.width, img.height, longEdge, 'the image')))
+    return {
+      half: { width: half.width, height: half.height, crop: half.crop },
+      exportSize: [exported.width, exported.height],
+      mean: m.mean,
+      p95: m.p95,
+      preview: small(preview),
+      exported: small(exported),
+      smallSize: [m.width, m.height],
+    }
+  },
+
+  /**
    * Exports a RAW file (no look, no camera profile) while the WebGL context is lost inside the read-back of tile
    * loseAt (1-based), as a phone may lose it under memory pressure. The export must reject. When it resolves instead,
    * lastTileMean is the mean of the JPEG's last tile column (all channels, 0 to 255), to show what was delivered.
@@ -748,6 +798,53 @@ const harness = {
       })
     } finally {
       raw.dispose()
+    }
+  },
+
+  /**
+   * What LibRaw itself reports for a file (flip code, unrotated and output sizes, the camera's crops) next to what
+   * decodeRaw makes of it at half and at full size. source as in decodeSample.
+   */
+  async rawInfo(source: string | { base64: string }): Promise<{
+    flip: number
+    width: number
+    height: number
+    iwidth: number | undefined
+    iheight: number | undefined
+    rawInsetCrops: { cleft: number; ctop: number; cwidth: number; cheight: number }[] | undefined
+    /** What decodeRaw gives at half and at full size, or the message of its error. */
+    half: DecodedSize | { error: string }
+    full: DecodedSize | { error: string }
+  }> {
+    const bytes = typeof source === 'string' ? await (await fetchSample(source)).arrayBuffer() : (fromBase64(source.base64).buffer as ArrayBuffer)
+    const raw = new LibRaw()
+    let meta
+    try {
+      await raw.open(new Uint8Array(bytes.slice(0)), {})
+      meta = await raw.metadata(true)
+    } finally {
+      raw.dispose()
+    }
+    if (!meta) throw new Error('no metadata')
+    const attempt = async (h: boolean): Promise<DecodedSize | { error: string }> => {
+      try {
+        const d = await decodeRaw(bytes.slice(0), { half: h })
+        return { width: d.width, height: d.height, crop: d.crop }
+      } catch (e) {
+        return { error: e instanceof Error ? e.message : String(e) }
+      }
+    }
+    const half = await attempt(true)
+    const full = await attempt(false)
+    return {
+      flip: meta.flip,
+      width: meta.width,
+      height: meta.height,
+      iwidth: meta.iwidth,
+      iheight: meta.iheight,
+      rawInsetCrops: meta.raw_inset_crops?.slice(0, 2),
+      half,
+      full,
     }
   },
 

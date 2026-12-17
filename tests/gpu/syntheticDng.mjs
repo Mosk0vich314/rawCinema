@@ -6,9 +6,12 @@ const SIZE = { 1: 1, 2: 1, 3: 2, 4: 4, 5: 8, 10: 8 }
 
 /**
  * width x height mosaic (both even), value(row, col) the 16-bit sensor value of each site; RGGB: red at even row and
- * even column, blue at odd row and odd column. black and white are the DNG BlackLevel and WhiteLevel.
+ * even column, blue at odd row and odd column. black and white are the DNG BlackLevel and WhiteLevel. orientation is
+ * the TIFF Orientation (1 upright, 3 rotated 180 degrees, 6 to be turned 90 degrees clockwise for display, 8 to be
+ * turned 90 degrees counter-clockwise); defaultCrop, in the stored (unrotated) mosaic's pixels, becomes the DNG
+ * DefaultCropOrigin and DefaultCropSize.
  */
-export function syntheticDng({ width, height, black, white, value, colorMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1] }) {
+export function syntheticDng({ width, height, black, white, value, colorMatrix = [1, 0, 0, 0, 1, 0, 0, 0, 1], orientation = 1, defaultCrop = null }) {
   const pixels = new Uint16Array(width * height)
   for (let row = 0; row < height; row++) for (let col = 0; col < width; col++) pixels[row * width + col] = value(row, col)
   const ascii = (s) => [...Buffer.from(s + '\0', 'latin1')]
@@ -23,7 +26,7 @@ export function syntheticDng({ width, height, black, white, value, colorMatrix =
     [271, TYPE.ASCII, ascii('Synthetic')],
     [272, TYPE.ASCII, ascii('Test Mosaic')],
     [273, TYPE.LONG, [0]], // StripOffsets, filled in below
-    [274, TYPE.SHORT, [1]],
+    [274, TYPE.SHORT, [orientation]],
     [277, TYPE.SHORT, [1]],
     [278, TYPE.LONG, [height]],
     [279, TYPE.LONG, [pixels.byteLength]],
@@ -34,6 +37,12 @@ export function syntheticDng({ width, height, black, white, value, colorMatrix =
     [50708, TYPE.ASCII, ascii('Synthetic Test Mosaic')],
     [50714, TYPE.LONG, [black]], // BlackLevel
     [50717, TYPE.LONG, [white]], // WhiteLevel
+    ...(defaultCrop
+      ? [
+          [50719, TYPE.LONG, [defaultCrop.left, defaultCrop.top]], // DefaultCropOrigin
+          [50720, TYPE.LONG, [defaultCrop.width, defaultCrop.height]], // DefaultCropSize
+        ]
+      : []),
     [50721, TYPE.SRATIONAL, rational(colorMatrix)], // ColorMatrix1 (XYZ to camera)
     [50728, TYPE.RATIONAL, rational([1, 1, 1])], // AsShotNeutral
     [50778, TYPE.SHORT, [21]], // CalibrationIlluminant1: D65

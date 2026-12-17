@@ -8,7 +8,12 @@ export interface Crop {
   height: number
 }
 
-/** The part of LibRaw's metadata that the crop depends on; width and height are the unrotated sensor size. */
+/**
+ * The part of LibRaw's metadata (as libraw-wasm 1.6.0 reports it) that the crop depends on. width and height are the
+ * image size after the rotation: libraw-wasm swaps them for flip 5 and 6 (a portrait file), while raw_inset_crops stay
+ * on the unrotated sensor, and both are the full size even for a half-size decode (observed on synthetic DNG files,
+ * tests/gpu/orientation.test.mjs).
+ */
 export interface CropMetadata {
   width: number
   height: number
@@ -36,19 +41,33 @@ export function orientCrop(crop: Crop, flip: number, sensorWidth: number, sensor
   }
 }
 
+/** True for the flip codes that turn the image by 90 degrees (width and height trade places). */
+const turned = (flip: number) => flip === 5 || flip === 6
+
+/** The unrotated sensor size, from the turned size libraw-wasm reports. */
+function sensorSize(meta: CropMetadata): { width: number; height: number } {
+  return turned(meta.flip) ? { width: meta.height, height: meta.width } : { width: meta.width, height: meta.height }
+}
+
+/** Size of LibRaw's output image: the reported (already turned) size, halved and rounded up for a half-size decode. */
+export function outputSize(meta: CropMetadata, half: boolean): { width: number; height: number } {
+  return half ? { width: Math.ceil(meta.width / 2), height: Math.ceil(meta.height / 2) } : { width: meta.width, height: meta.height }
+}
+
 /** The camera's crop in LibRaw's output image; the full frame when the first crop entry is unused or invalid. */
 export function cropFromMetadata(meta: CropMetadata, half: boolean): Crop {
+  const sensor = sensorSize(meta)
   const entry = meta.raw_inset_crops?.[0]
   const valid =
     entry !== undefined &&
     entry.cwidth > 0 &&
     entry.cheight > 0 &&
-    entry.cleft + entry.cwidth <= meta.width &&
-    entry.ctop + entry.cheight <= meta.height
+    entry.cleft + entry.cwidth <= sensor.width &&
+    entry.ctop + entry.cheight <= sensor.height
   const sensorCrop: Crop = valid
     ? { left: entry.cleft, top: entry.ctop, width: entry.cwidth, height: entry.cheight }
-    : { left: 0, top: 0, width: meta.width, height: meta.height }
-  if (!half) return orientCrop(sensorCrop, meta.flip, meta.width, meta.height)
+    : { left: 0, top: 0, width: sensor.width, height: sensor.height }
+  if (!half) return orientCrop(sensorCrop, meta.flip, sensor.width, sensor.height)
   // LibRaw's half-size image is ceil(width / 2) by ceil(height / 2); the crop shrinks to whole pixels inside it.
   const halfCrop: Crop = valid
     ? {
@@ -57,6 +76,6 @@ export function cropFromMetadata(meta: CropMetadata, half: boolean): Crop {
         width: Math.floor(sensorCrop.width / 2),
         height: Math.floor(sensorCrop.height / 2),
       }
-    : { left: 0, top: 0, width: Math.ceil(meta.width / 2), height: Math.ceil(meta.height / 2) }
-  return orientCrop(halfCrop, meta.flip, Math.ceil(meta.width / 2), Math.ceil(meta.height / 2))
+    : { left: 0, top: 0, width: Math.ceil(sensor.width / 2), height: Math.ceil(sensor.height / 2) }
+  return orientCrop(halfCrop, meta.flip, Math.ceil(sensor.width / 2), Math.ceil(sensor.height / 2))
 }
