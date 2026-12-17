@@ -11,7 +11,8 @@ const LABEL = 'Importa profili, look e profilo fotocamera'
  * onBusy: told whether an import runs.
  */
 export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; onBusy?: (busy: boolean) => void } = {}) {
-  const [missingCamera, setMissingCamera] = useState(false)
+  const [stored, setStored] = useState<{ profiles: number; looks: number; cameras: number } | null>(null)
+  const missingCamera = stored !== null && stored.cameras === 0
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [report, setReport] = useState<ImportReport | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
@@ -21,9 +22,10 @@ export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; o
     onBusy?.(busy)
   }, [busy, onBusy])
 
-  const refreshCamera = () => db.countCameras().then((n) => setMissingCamera(n === 0))
+  // Imports add to what is stored, so the totals are what tells the user that an earlier import is still there.
+  const refreshStored = () => db.counts().then(setStored)
   useEffect(() => {
-    void refreshCamera().catch(() => {})
+    void refreshStored().catch(() => {})
   }, [])
 
   async function onChange(event: ChangeEvent<HTMLInputElement>) {
@@ -36,7 +38,7 @@ export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; o
     setProgress({ done: 0, total: files.length })
     try {
       const result = await importFiles(files, (done, total) => setProgress({ done, total }))
-      await refreshCamera() // before the report, so the hint and the counts change together
+      await refreshStored() // before the report, so the hint and the counts change together
       setReport(result)
       onImported?.()
     } catch (e) {
@@ -58,6 +60,12 @@ export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; o
         </p>
       )}
       {failure && <p role="alert">Importazione non riuscita: {failure}</p>}
+      {stored && (
+        <p>
+          In archivio: {stored.profiles} profili pellicola, {stored.looks} look, {stored.cameras} profili fotocamera
+        </p>
+      )}
+      {report && <p>Ultima importazione</p>}
       {report && (
         <ul>
           <li>Profili pellicola: {report.profiles}</li>

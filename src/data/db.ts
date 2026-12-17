@@ -93,4 +93,14 @@ export const db = {
   async countCameras(): Promise<number> {
     return (await open()).count('cameras')
   },
+  /** How many records of each kind are stored. */
+  async counts(): Promise<{ profiles: number; looks: number; cameras: number }> {
+    const database = await open()
+    const [profiles, looks, cameras] = await Promise.all([
+      database.count('profiles'),
+      database.count('looks'),
+      database.count('cameras'),
+    ])
+    return { profiles, looks, cameras }
+  },
 }
