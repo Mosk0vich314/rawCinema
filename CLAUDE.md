@@ -132,7 +132,9 @@ the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own 
 
 ## Open items
 
-- Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports.
+- Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports and the calibration
+  exports proposed in `docs/notes/2026-12-fidelity.md` (Task 11-E: 15 files, names and settings listed there; the
+  comparison tool already reads them).
 - Phone check (2026-12-17, user's estimates by eye on the S25 Ultra): import fast, preview about 1.5 s, full-size
   export about 3 to 4 s and completed. Still unchecked: peak memory, one portrait (rotated) file, the export next to
   Lightroom's.
