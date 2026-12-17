@@ -158,7 +158,7 @@ async function main() {
           let calibration = null
           if (ref.calibration) {
             row.calibration = ref.calibration
-            calibration = { values: ref.calibration.values, profileAmount: exported.look?.amount ?? 1 }
+            calibration = { values: ref.calibration.values, curves: ref.calibration.curves, profileAmount: exported.look?.amount ?? 1 }
             if (ref.calibration.film) {
               if (!exported.look?.uuid) throw new Error('a cal-film reference whose export names no film profile')
               const path = index.profiles.get(exported.look.uuid)

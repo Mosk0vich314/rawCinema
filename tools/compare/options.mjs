@@ -24,7 +24,17 @@ export const CALIBRATION_CONTROLS = {
   parametricdarks: 'ParametricDarks',
   parametriclights: 'ParametricLights',
   parametrichighlights: 'ParametricHighlights',
+  shadowhue: 'SplitToningShadowHue',
+  shadowsat: 'SplitToningShadowSaturation',
+  midtonehue: 'ColorGradeMidtoneHue',
+  midtonesat: 'ColorGradeMidtoneSat',
+  highlighthue: 'SplitToningHighlightHue',
+  highlightsat: 'SplitToningHighlightSaturation',
+  balance: 'SplitToningBalance',
+  blending: 'ColorGradeBlending',
 }
+/** Ends of the master point curve: curveblack+N lifts the black end to N, curvewhite-N lowers the white end to 255 - N. */
+const CURVE_ENDS = { curveblack: 0, curvewhite: 1 }
 const HSL_CHANNEL = { hue: 'Hue', sat: 'Saturation', lum: 'Luminance' }
 const HSL_BANDS = ['red', 'orange', 'yellow', 'green', 'aqua', 'blue', 'purple', 'magenta']
 
@@ -44,21 +54,33 @@ function calibrationKey(control) {
  * Reads the name of a calibration reference (the part of <photo>-<name>.jpg after the photo): null when the name is
  * not "cal-..."; otherwise either "cal-film-<any text>" (the film profile the export names, every slider at zero:
  * film true, no values) or "cal-<control><signed value>" with more controls joined by "_" (no film profile), for
- * example "cal-shadows+50" or "cal-exposure-1_contrast+20". Throws on a malformed name.
+ * example "cal-shadows+50", "cal-exposure-1_contrast+20" or "cal-curveblack+14_curvewhite-9" (the master point
+ * curve from (0, 14) to (255, 246)). Throws on a malformed name.
  */
 export function parseCalibrationName(name) {
   if (!/^cal-/i.test(name)) return null
   const rest = name.slice(4)
-  if (/^film-./i.test(rest)) return { film: true, values: {} }
+  if (/^film-./i.test(rest)) return { film: true, values: {}, curves: {} }
   const values = {}
+  let curve = null
   for (const part of rest.split('_')) {
     const m = /^(.+?)([+-]\d+(?:\.\d+)?)$/.exec(part)
     if (!m) throw new Error(`calibration reference "${name}": "${part}" is not <control><signed value> (for example shadows+50)`)
+    const end = CURVE_ENDS[m[1].toLowerCase()]
+    if (end !== undefined) {
+      const v = Number(m[2])
+      if (!Number.isInteger(v) || (end === 0 ? v < 0 || v > 254 : v > 0 || v < -254)) {
+        throw new Error(`calibration reference "${name}": ${m[1]} takes a whole number, ${end === 0 ? '0 to +254' : '0 to -254'}`)
+      }
+      curve ??= [[0, 0], [255, 255]]
+      curve[end] = end === 0 ? [0, v] : [255, 255 + v]
+      continue
+    }
     const key = calibrationKey(m[1])
     if (key in values) throw new Error(`calibration reference "${name}": ${key} is given twice`)
     values[key] = Number(m[2])
   }
-  return { film: false, values }
+  return { film: false, values, curves: curve ? { master: curve } : {} }
 }
 
 /** Names of the constants a tuning.ts source declares. */

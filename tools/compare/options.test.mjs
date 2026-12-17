@@ -60,15 +60,22 @@ describe('parseCalibrationName', () => {
   })
 
   it('reads one or more controls with signed values', () => {
-    expect(parseCalibrationName('cal-shadows+50')).toEqual({ film: false, values: { Shadows2012: 50 } })
-    expect(parseCalibrationName('cal-exposure-1_contrast+20')).toEqual({ film: false, values: { Exposure2012: -1, Contrast2012: 20 } })
-    expect(parseCalibrationName('cal-exposure+0.5')).toEqual({ film: false, values: { Exposure2012: 0.5 } })
-    expect(parseCalibrationName('cal-lum-blue-30')).toEqual({ film: false, values: { LuminanceAdjustmentBlue: -30 } })
-    expect(parseCalibrationName('cal-ParametricDarks+40')).toEqual({ film: false, values: { ParametricDarks: 40 } })
+    const only = (values) => ({ film: false, values, curves: {} })
+    expect(parseCalibrationName('cal-shadows+50')).toEqual(only({ Shadows2012: 50 }))
+    expect(parseCalibrationName('cal-exposure-1_contrast+20')).toEqual(only({ Exposure2012: -1, Contrast2012: 20 }))
+    expect(parseCalibrationName('cal-exposure+0.5')).toEqual(only({ Exposure2012: 0.5 }))
+    expect(parseCalibrationName('cal-lum-blue-30')).toEqual(only({ LuminanceAdjustmentBlue: -30 }))
+    expect(parseCalibrationName('cal-ParametricDarks+40')).toEqual(only({ ParametricDarks: 40 }))
+    expect(parseCalibrationName('cal-shadowhue+200_shadowsat+30')).toEqual(only({ SplitToningShadowHue: 200, SplitToningShadowSaturation: 30 }))
+  })
+
+  it('reads the ends of the master point curve', () => {
+    expect(parseCalibrationName('cal-curveblack+14')).toEqual({ film: false, values: {}, curves: { master: [[0, 14], [255, 255]] } })
+    expect(parseCalibrationName('cal-curveblack+14_curvewhite-9')).toEqual({ film: false, values: {}, curves: { master: [[0, 14], [255, 246]] } })
   })
 
   it('reads a film profile reference', () => {
-    expect(parseCalibrationName('cal-film-Kodak Portra 160')).toEqual({ film: true, values: {} })
+    expect(parseCalibrationName('cal-film-Kodak Portra 160')).toEqual({ film: true, values: {}, curves: {} })
   })
 
   it.each([
@@ -76,6 +83,9 @@ describe('parseCalibrationName', () => {
     ['cal-shadows+50_shadows+20', /given twice/],
     ['cal-sharpness+40', /unknown control "sharpness"/],
     ['cal-hue-teal+10', /unknown control "hue-teal"/],
+    ['cal-curveblack-5', /0 to \+254/],
+    ['cal-curvewhite+5', /0 to -254/],
+    ['cal-curveblack+1.5', /whole number/],
   ])('rejects %s', (name, message) => {
     expect(() => parseCalibrationName(name)).toThrow(message)
   })

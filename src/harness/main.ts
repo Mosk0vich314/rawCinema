@@ -144,7 +144,7 @@ export interface CompareSpec {
    * A calibration reference (preset null): these crs settings as the look's own layer, with the film profile (if
    * any) at profileAmount.
    */
-  calibration?: { values: Record<string, number>; profileAmount: number } | null
+  calibration?: { values: Record<string, number>; curves?: LookSettings['curves']; profileAmount: number } | null
   /** Groups of controls set back to neutral, and the table left out, for this render only (an ablation). */
   drop?: Ablation
 }
@@ -311,7 +311,7 @@ function lookOfSpec(spec: CompareSpec): { look: Look | null; profile: StoredProf
       profileUuid: film?.uuid ?? null,
       profileName: film?.name ?? '',
       profileAmount: spec.calibration.profileAmount,
-      settings: { values: { ...spec.calibration.values }, flags: {}, curves: {} },
+      settings: { values: { ...spec.calibration.values }, flags: {}, curves: structuredClone(spec.calibration.curves ?? {}) },
       importedAt: now,
       updatedAt: now,
     }
