@@ -84,6 +84,8 @@ export interface ImageDifference {
   p95: number
   /** Mean L* of each image. */
   meanLightness: { render: number; reference: number }
+  /** L* per pixel of each image, rows top to bottom. */
+  lightness: { render: Float32Array; reference: Float32Array }
 }
 
 const LINEAR_OF_BYTE = Float64Array.from({ length: 256 }, (_, i) => decodeSrgb(i / 255))
@@ -95,6 +97,8 @@ export function compareImages(render: Uint8Array, reference: Uint8Array, width: 
     throw new Error(`images of ${render.length / 4} and ${reference.length / 4} pixels, expected ${width}x${height}`)
   }
   const deltaE = new Float32Array(pixels)
+  const renderL = new Float32Array(pixels)
+  const referenceL = new Float32Array(pixels)
   let sum = 0
   let lightRender = 0
   let lightReference = 0
@@ -103,6 +107,8 @@ export function compareImages(render: Uint8Array, reference: Uint8Array, width: 
     const b = linearToLab(LINEAR_OF_BYTE[reference[i]], LINEAR_OF_BYTE[reference[i + 1]], LINEAR_OF_BYTE[reference[i + 2]])
     const d = ciede2000(a, b)
     deltaE[p] = d
+    renderL[p] = a[0]
+    referenceL[p] = b[0]
     sum += d
     lightRender += a[0]
     lightReference += b[0]
@@ -113,5 +119,6 @@ export function compareImages(render: Uint8Array, reference: Uint8Array, width: 
     mean: sum / pixels,
     p95: sorted[Math.max(0, Math.ceil(0.95 * pixels) - 1)],
     meanLightness: { render: lightRender / pixels, reference: lightReference / pixels },
+    lightness: { render: renderL, reference: referenceL },
   }
 }

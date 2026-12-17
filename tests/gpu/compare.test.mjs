@@ -46,6 +46,15 @@ test('measures a synthetic render against a synthetic reference with a known dif
     const referenceL = (lightness(128) + lightness(110)) / 2
     assert.ok(Math.abs(r.meanLightness.reference - referenceL) < 1e-3, `reference L* ${r.meanLightness.reference}`)
 
+    // Both reference greys are midtones (L* 46 and 54); the centre and the corners straddle the two halves equally.
+    const { bands, regions } = r.breakdown
+    assert.equal(bands.midtones.fraction, 1)
+    assert.deepEqual([bands.shadows.fraction, bands.highlights.fraction], [0, 0])
+    assert.ok(Math.abs(bands.midtones.mean - d / 2) < 1e-3, `midtones mean ${bands.midtones.mean}`)
+    assert.ok(Math.abs(bands.midtones.lightnessDifference - (lightness(128) - referenceL)) < 1e-3)
+    assert.ok(Math.abs(regions.centre.mean - d / 2) < 1e-3, `centre mean ${regions.centre.mean}`)
+    assert.ok(Math.abs(regions.corners.mean - d / 2) < 1e-3, `corners mean ${regions.corners.mean}`)
+
     // Side by side: render (128), reference (128 | 110), map (0 | the difference scaled so that 20 is white).
     const side = new Uint8Array(Buffer.from(r.side, 'base64'))
     const at = (x, y) => [...side.subarray((y * 48 + x) * 4, (y * 48 + x) * 4 + 4)]

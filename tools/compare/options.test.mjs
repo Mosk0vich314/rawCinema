@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { overrideTuning, parseCompareArgs, tuningConstantNames } from './options.mjs'
+import { overrideTuning, parseCalibrationName, parseCompareArgs, tuningConstantNames } from './options.mjs'
 
 const TUNING = readFileSync(join(process.cwd(), 'src', 'engine', 'tuning.ts'), 'utf8')
 const names = tuningConstantNames(TUNING)
@@ -18,6 +18,14 @@ describe('parseCompareArgs', () => {
     expect(a.refs).toBe('looks')
     expect(a.allowMismatch).toBe(false)
     expect(a.label).toBe('profileFirst-betweenLayers-CONTRAST_STOPS=0.9-extraExposure=-1.5')
+    expect(a.drop).toEqual({ look: [], profile: [], table: false })
+  })
+
+  it('reads the groups to drop and names the run after them', () => {
+    const a = parseCompareArgs(['--drop', 'look.hsl', '--drop', 'profile.curves', '--drop', 'table', '--refs', 'cal'], names)
+    expect(a.drop).toEqual({ look: ['hsl'], profile: ['curves'], table: true })
+    expect(a.refs).toBe('cal')
+    expect(a.label).toBe('defaultOrder-defaultTable-drop=look.hsl+profile.curves+table')
   })
 
   it('leaves unset options to the defaults and honours --label', () => {
@@ -38,8 +46,38 @@ describe('parseCompareArgs', () => {
     [['--set', 'CONTRAST_STOPS=abc'], /KEY=NUMBER/],
     [['--set', 'NOT_A_KEY=1'], /not a constant/],
     [['--bogus'], /bogus/],
+    [['--drop', 'hsl'], /--drop hsl/],
+    [['--drop', 'film.hsl'], /--drop film.hsl/],
   ])('rejects %j', (argv, message) => {
     expect(() => parseCompareArgs(argv, names)).toThrow(message)
+  })
+})
+
+describe('parseCalibrationName', () => {
+  it('is null for a look title or base', () => {
+    expect(parseCalibrationName('Paris, Texas')).toBeNull()
+    expect(parseCalibrationName('base')).toBeNull()
+  })
+
+  it('reads one or more controls with signed values', () => {
+    expect(parseCalibrationName('cal-shadows+50')).toEqual({ film: false, values: { Shadows2012: 50 } })
+    expect(parseCalibrationName('cal-exposure-1_contrast+20')).toEqual({ film: false, values: { Exposure2012: -1, Contrast2012: 20 } })
+    expect(parseCalibrationName('cal-exposure+0.5')).toEqual({ film: false, values: { Exposure2012: 0.5 } })
+    expect(parseCalibrationName('cal-lum-blue-30')).toEqual({ film: false, values: { LuminanceAdjustmentBlue: -30 } })
+    expect(parseCalibrationName('cal-ParametricDarks+40')).toEqual({ film: false, values: { ParametricDarks: 40 } })
+  })
+
+  it('reads a film profile reference', () => {
+    expect(parseCalibrationName('cal-film-Kodak Portra 160')).toEqual({ film: true, values: {} })
+  })
+
+  it.each([
+    ['cal-shadows50', /not <control><signed value>/],
+    ['cal-shadows+50_shadows+20', /given twice/],
+    ['cal-sharpness+40', /unknown control "sharpness"/],
+    ['cal-hue-teal+10', /unknown control "hue-teal"/],
+  ])('rejects %s', (name, message) => {
+    expect(() => parseCalibrationName(name)).toThrow(message)
   })
 })
 

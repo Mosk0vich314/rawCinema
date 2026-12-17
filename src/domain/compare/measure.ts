@@ -1,6 +1,7 @@
 // How the comparison tool measures a render against a reference: both box-downscaled by a whole factor to the same
 // long edge, compared with CIEDE2000, and laid out side by side (render | reference | difference map).
 
+import { breakdown, type Breakdown } from './breakdown'
 import { compareImages } from './ciede2000'
 
 /** CIEDE2000 shown as white in the difference map. */
@@ -48,6 +49,8 @@ export interface Measurement {
   mean: number
   p95: number
   meanLightness: { render: number; reference: number }
+  /** The difference by tonal band of the reference and by area of the frame. */
+  breakdown: Breakdown
   /** RGBA, 3 x width by height: render, reference and CIEDE2000 map (0 black, DELTA_E_MAP_FULL and above white). */
   side: Uint8Array
 }
@@ -74,5 +77,13 @@ export function measureImages(render: RgbaImage, reference: RgbaImage, longEdge:
       const v = Math.round(Math.min(1, difference.deltaE[y * width + x] / DELTA_E_MAP_FULL) * 255)
       side.set([v, v, v, 255], (row + 2 * width + x) * 4)
     }
-  return { width, height, mean: difference.mean, p95: difference.p95, meanLightness: difference.meanLightness, side }
+  return {
+    width,
+    height,
+    mean: difference.mean,
+    p95: difference.p95,
+    meanLightness: difference.meanLightness,
+    breakdown: breakdown(difference, width, height),
+    side,
+  }
 }

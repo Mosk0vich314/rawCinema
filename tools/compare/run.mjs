@@ -7,8 +7,15 @@
 // The ARW is decoded at half size and rendered in the camera's framing with grain off; render and reference are
 // box-downscaled to a long edge of LONG_EDGE pixels and compared pixel by pixel with CIEDE2000.
 //
+// A name "cal-..." is a calibration reference (options.mjs, parseCalibrationName): the named sliders alone, or
+// "cal-film-<text>": the film profile the export names with every slider at zero.
+//
 //   npm run compare -- [--order lookFirst|profileFirst] [--table-position afterLayers|betweenLayers] [--seed N]
-//                      [--set KEY=VALUE ...] [--refs all|base|looks] [--label NAME] [--allow-mismatch]
+//                      [--set KEY=VALUE ...] [--drop look.GROUP|profile.GROUP|table ...] [--refs all|base|looks|cal]
+//                      [--label NAME] [--allow-mismatch]
+//
+// --drop sets a group of controls of the look's or the film profile's layer back to neutral, or leaves the colour
+// table out, for an ablation (groups: src/domain/compare/ablation.ts); the settings checks still run on the full look.
 //
 // --set overrides a constant of src/engine/tuning.ts for this run only (through Vite, the file is not edited), or
 // sets extraExposure (stops added to the camera profile's baseline exposure offset). Output in samples/compare/:
@@ -17,7 +24,7 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, copyFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { local, root, withHarness } from '../../tests/gpu/serve.mjs'
-import { overrideTuning, parseCompareArgs, tuningConstantNames } from './options.mjs'
+import { overrideTuning, parseCalibrationName, parseCompareArgs, tuningConstantNames } from './options.mjs'
 import { readExportSettingsFile, readLook } from './readExportSettings.mjs'
 import { tableDigest } from './tableDigest.mjs'
 
@@ -38,7 +45,7 @@ try {
 } catch (e) {
   fail(e instanceof Error ? e.message : String(e))
 }
-const { options, overrides, extraExposure, label } = args
+const { options, overrides, extraExposure, label, drop } = args
 
 /** Replaces the values of overridden constants in tuning.ts as Vite serves it. */
 const tuningPlugin = {
@@ -91,7 +98,18 @@ function listReferences() {
   const refs = []
   for (const f of files) {
     const m = /^([^-]+)-(.+)\.jpe?g$/i.exec(f)
-    if (m && raws.has(m[1])) refs.push({ file: f, photo: m[1], raw: raws.get(m[1]), name: m[2].normalize('NFC'), base: m[2].toLowerCase() === 'base' })
+    if (!m || !raws.has(m[1])) continue
+    const name = m[2].normalize('NFC')
+    const ref = { file: f, photo: m[1], raw: raws.get(m[1]), name, base: name.toLowerCase() === 'base', kind: 'look', calibration: null, nameProblem: null }
+    if (ref.base) ref.kind = 'base'
+    try {
+      ref.calibration = parseCalibrationName(name)
+      if (ref.calibration) ref.kind = 'cal'
+    } catch (e) {
+      ref.kind = 'cal'
+      ref.nameProblem = e instanceof Error ? e.message : String(e)
+    }
+    refs.push(ref)
   }
   return { refs: refs.sort((a, b) => a.file.localeCompare(b.file)), raws }
 }
@@ -104,7 +122,8 @@ async function main() {
   for (const name of missingBase) {
     console.log(`missing base reference: ${name} (export it unedited: Adobe Standard, white balance As Shot, every slider at zero)`)
   }
-  const refs = allRefs.filter((r) => args.refs === 'all' || (args.refs === 'base') === r.base)
+  const wanted = { all: null, base: 'base', looks: 'look', cal: 'cal' }[args.refs]
+  const refs = allRefs.filter((r) => wanted === null || r.kind === wanted)
   if (refs.length === 0) fail(`no ${args.refs === 'all' ? '' : args.refs + ' '}references in ${local.samplesDir}`)
 
   const index = indexSettingsFiles()
@@ -116,11 +135,16 @@ async function main() {
       for (const [key, value] of Object.entries(overrides)) {
         if (tuning[key] !== value) throw new Error(`--set ${key}=${value} did not reach the page (it has ${tuning[key]})`)
       }
+      const groups = await page.evaluate(() => window.__harness.ablationGroups())
+      for (const group of [...drop.look, ...drop.profile]) {
+        if (!groups.includes(group)) throw new Error(`--drop: unknown group ${group} (known: ${groups.join(', ')})`)
+      }
 
       for (const ref of refs) {
-        const row = { reference: ref.file, photo: ref.photo, kind: ref.base ? 'base' : 'look', problems: [] }
+        const row = { reference: ref.file, photo: ref.photo, kind: ref.kind, problems: [] }
         rows.push(row)
         try {
+          if (ref.nameProblem) throw new Error(ref.nameProblem)
           const exported = readExportSettingsFile(join(local.samplesDir, ref.file))
           row.lensProfile = exported.lensProfile
           row.crop = exported.crop
@@ -131,7 +155,18 @@ async function main() {
 
           let preset = null
           let profile = null
-          if (!ref.base) {
+          let calibration = null
+          if (ref.calibration) {
+            row.calibration = ref.calibration
+            calibration = { values: ref.calibration.values, profileAmount: exported.look?.amount ?? 1 }
+            if (ref.calibration.film) {
+              if (!exported.look?.uuid) throw new Error('a cal-film reference whose export names no film profile')
+              const path = index.profiles.get(exported.look.uuid)
+              if (!path) throw new Error(`film profile ${exported.look.uuid} of the export not found in presetsDir or rniDir`)
+              row.look = { title: ref.name, profileFile: path }
+              profile = readFileSync(path, 'utf8')
+            }
+          } else if (!ref.base) {
             const found = index.looks.filter((l) => l.title === ref.name)
             const inGroup = found.filter((l) => l.group === CINEMA_GROUP)
             const chosen = inGroup.length > 0 ? inGroup : found
@@ -158,10 +193,12 @@ async function main() {
             options,
             extraExposure,
             longEdge: LONG_EDGE,
+            calibration,
+            drop,
           }
           const check = await page.evaluate(([s]) => window.__harness.checkSettings(s), [spec])
           row.options = check.options
-          if (check.look) Object.assign(row.look, { profileName: check.look.profileName, profileUuid: check.look.profileUuid, amount: check.look.profileAmount })
+          if (check.look) Object.assign((row.look ??= {}), { profileName: check.look.profileName, profileUuid: check.look.profileUuid, amount: check.look.profileAmount })
           if (check.profileMissing) row.problems.push('the look names a film profile that is not available')
           if (check.tableUnsupported) row.problems.push("the film profile's table is not supported")
           const applied = exported.look
@@ -188,6 +225,7 @@ async function main() {
             mean: result.mean,
             p95: result.p95,
             meanLightness: { ...result.meanLightness, difference: result.meanLightness.render - result.meanLightness.reference },
+            breakdown: result.breakdown,
             size: [result.width, result.height],
             renderSize: result.renderSize,
             referenceSize: result.referenceSize,
@@ -207,7 +245,7 @@ async function main() {
   const measured = (kind) => rows.filter((r) => r.kind === kind && r.mean !== undefined)
   const average = (list, key) => (list.length ? list.reduce((s, r) => s + key(r), 0) / list.length : null)
   const summary = Object.fromEntries(
-    ['base', 'look'].map((kind) => {
+    ['base', 'look', 'cal'].map((kind) => {
       const list = measured(kind)
       return [kind, { count: list.length, meanOfMeans: average(list, (r) => r.mean), meanOfP95: average(list, (r) => r.p95) }]
     }),
@@ -218,9 +256,10 @@ async function main() {
     command: `npm run compare -- ${process.argv.slice(2).join(' ')}`.trim(),
     options: rows.find((r) => r.options)?.options ?? null,
     extraExposure,
+    drop,
     tuningOverrides: overrides,
     tuning: report.tuning,
-    method: { decode: 'half size', framing: "camera's default crop", grain: 'off', longEdge: LONG_EDGE, downscale: 'box, whole factor, sRGB-encoded values', measure: 'CIEDE2000 on sRGB (D65) values, mean and 95th percentile; meanLightness: mean L*' },
+    method: { decode: 'half size', framing: "camera's default crop", grain: 'off', longEdge: LONG_EDGE, downscale: 'box, whole factor, sRGB-encoded values', measure: 'CIEDE2000 on sRGB (D65) values, mean and 95th percentile; meanLightness: mean L*; breakdown: by thirds of the reference L*, and centre (middle half each way) and corners (fifths)' },
     summary,
     missingBase,
     rows,
@@ -228,14 +267,20 @@ async function main() {
   writeFileSync(join(outDir, 'report.json'), JSON.stringify(out, null, 2))
   copyFileSync(join(outDir, 'report.json'), join(OUT_DIR, 'report.json'))
 
-  console.log(`\n${label}: order ${out.options?.order ?? '-'}, table ${out.options?.tablePosition ?? '-'}, seed ${out.options?.seed ?? '-'}, extraExposure ${extraExposure}`)
+  const dropped = [...drop.look.map((g) => `look.${g}`), ...drop.profile.map((g) => `profile.${g}`), ...(drop.table ? ['table'] : [])]
+  console.log(`\n${label}: order ${out.options?.order ?? '-'}, table ${out.options?.tablePosition ?? '-'}, seed ${out.options?.seed ?? '-'}, extraExposure ${extraExposure}, dropped ${dropped.join(' ') || 'nothing'}`)
   for (const r of rows) {
     console.log(
       `${r.reference.padEnd(34)} ${(r.status ?? '').padEnd(12)} mean ${fmt(r.mean)}  p95 ${fmt(r.p95)}  dL* ${fmt(r.meanLightness?.difference)}  lens profile ${r.lensProfile ? 'on' : 'off'}`,
     )
+    const b = r.breakdown
+    if (b) {
+      const part = (s) => (s.mean === null ? '-' : `${fmt(s.mean)}/${fmt(s.lightnessDifference)} (${Math.round(s.fraction * 100)}%)`)
+      console.log(`    mean/dL* shadows ${part(b.bands.shadows)}  midtones ${part(b.bands.midtones)}  highlights ${part(b.bands.highlights)}  centre ${part(b.regions.centre)}  corners ${part(b.regions.corners)}`)
+    }
     for (const p of r.problems) console.log(`    problem: ${p}`)
   }
-  for (const kind of ['base', 'look']) {
+  for (const kind of ['base', 'look', 'cal']) {
     if (summary[kind].count) console.log(`${kind}: mean over ${summary[kind].count} = ${fmt(summary[kind].meanOfMeans)}, mean p95 = ${fmt(summary[kind].meanOfP95)}`)
   }
   console.log(`report: ${join(outDir, 'report.json')}`)

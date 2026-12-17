@@ -1,6 +1,8 @@
 // Browser test harness: tests/gpu drive the engine through window.__harness in a real Chromium page.
 
 import type { StoredProfile } from '../data/db'
+import { ABLATION_GROUPS, ablateRecipe, NO_ABLATION, type Ablation } from '../domain/compare/ablation'
+import type { Breakdown } from '../domain/compare/breakdown'
 import { layerDifferences } from '../domain/compare/layerDifferences'
 import { measureImages, type RgbaImage } from '../domain/compare/measure'
 import { parseCrsXmp } from '../domain/crs/parseXmp'
@@ -126,7 +128,7 @@ export interface CompareSpec {
   /** The ARW and the reference JPEG, both served from /samples/. */
   raw: string
   reference: string
-  /** Text of the look's settings file and of its film profile's; preset null: an unedited reference. */
+  /** Text of the look's settings file and of its film profile's; preset null: an unedited or calibration reference. */
   preset: string | null
   profile: string | null
   /** The reference's XMP packet and the standalone packet of its film profile's parameters (readExportSettings.mjs). */
@@ -138,6 +140,13 @@ export interface CompareSpec {
   extraExposure?: number
   /** Long edge of the compared images; both are box-downscaled to it by a whole factor. */
   longEdge: number
+  /**
+   * A calibration reference (preset null): these crs settings as the look's own layer, with the film profile (if
+   * any) at profileAmount.
+   */
+  calibration?: { values: Record<string, number>; profileAmount: number } | null
+  /** Groups of controls set back to neutral, and the table left out, for this render only (an ablation). */
+  drop?: Ablation
 }
 
 export interface SettingsCheck {
@@ -158,6 +167,7 @@ export interface CompareResult extends SettingsCheck {
   mean: number
   p95: number
   meanLightness: { render: number; reference: number }
+  breakdown: Breakdown
   /** Render, reference and CIEDE2000 map (0 black to DELTA_E_MAP_FULL white) side by side, base64. */
   png: string
 }
@@ -284,7 +294,28 @@ const settingsOf = (packet: string): LookSettings => {
 /** The look and film profile of a comparison, and how their settings differ from those the export lists. */
 function lookOfSpec(spec: CompareSpec): { look: Look | null; profile: StoredProfile | null; tableId: string | null; mismatches: string[] } {
   const mismatches: string[] = []
-  const look = spec.preset === null ? null : lookFromPreset(parseCrsXmp(spec.preset), new Date().toISOString())
+  const now = new Date().toISOString()
+  let look = spec.preset === null ? null : lookFromPreset(parseCrsXmp(spec.preset), now)
+  if (spec.calibration) {
+    if (look) throw new Error('a calibration reference has no preset')
+    const film = spec.profile === null ? null : parseCrsXmp(spec.profile)
+    look = {
+      id: 'calibration',
+      origin: 'created',
+      modifiedInApp: false,
+      title: 'calibration',
+      year: null,
+      cinematographer: '',
+      director: '',
+      description: '',
+      profileUuid: film?.uuid ?? null,
+      profileName: film?.name ?? '',
+      profileAmount: spec.calibration.profileAmount,
+      settings: { values: { ...spec.calibration.values }, flags: {}, curves: {} },
+      importedAt: now,
+      updatedAt: now,
+    }
+  }
   let profile: StoredProfile | null = null
   let tableId: string | null = null
   if (spec.profile !== null) {
@@ -391,7 +422,16 @@ const harness = {
     const m = measureImages({ rgba: fromBase64(spec.render), width: spec.renderWidth, height: spec.renderHeight }, reference, spec.longEdge)
     const png = await toPngBase64(m.side, m.width * 3, m.height)
     const back = await readImageBlob(new Blob([fromBase64(png) as Uint8Array<ArrayBuffer>], { type: 'image/png' }))
-    return { width: m.width, height: m.height, mean: m.mean, p95: m.p95, meanLightness: m.meanLightness, side: toBase64(m.side), sidePng: toBase64(new Uint8Array(back.rgba)) }
+    return {
+      width: m.width,
+      height: m.height,
+      mean: m.mean,
+      p95: m.p95,
+      meanLightness: m.meanLightness,
+      breakdown: m.breakdown,
+      side: toBase64(m.side),
+      sidePng: toBase64(new Uint8Array(back.rgba)),
+    }
   },
 
   /**
@@ -491,7 +531,8 @@ const harness = {
    */
   async compareSample(spec: CompareSpec): Promise<CompareResult> {
     const { built, ...check } = checkOf(spec)
-    for (const layer of built.recipe.layers) layer.grain = { ...layer.grain, amount: 0 }
+    const recipe = ablateRecipe(built.recipe, check.options.order, spec.drop ?? NO_ABLATION)
+    for (const layer of recipe.layers) layer.grain = { ...layer.grain, amount: 0 }
 
     const image = await decodeRaw(await (await fetchSample(spec.raw)).arrayBuffer(), { half: true })
     const renderer = createRenderer(document.createElement('canvas'))
@@ -501,7 +542,7 @@ const harness = {
       renderer.setImage(image)
       const camera = await cameraFor(undefined, image.neutral)
       renderer.setCamera(camera && { ...camera, baselineExposureOffset: camera.baselineExposureOffset + (spec.extraExposure ?? 0) })
-      renderer.setRecipe(built.recipe)
+      renderer.setRecipe(recipe)
       renderer.render({ x: left, y: top, width, height, outWidth: width, outHeight: height })
       rendered = renderer.readPixels()
     } finally {
@@ -518,8 +559,14 @@ const harness = {
       mean: m.mean,
       p95: m.p95,
       meanLightness: m.meanLightness,
+      breakdown: m.breakdown,
       png: await toPngBase64(m.side, m.width * 3, m.height),
     }
+  },
+
+  /** Names of the control groups an ablation can drop (src/domain/compare/ablation.ts). */
+  ablationGroups(): string[] {
+    return Object.keys(ABLATION_GROUPS)
   },
 
   /** Values the tests' CPU reference needs: the output matrix (row-major) and the exposure tuning constant. */
