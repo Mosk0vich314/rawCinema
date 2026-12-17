@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><title>rawCinema · sala di proiezione · bozzetto 1</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17171a;color:#e8e4dc;font:15px/1.5 system-ui,"Segoe UI",sans-serif;padding:28px 24px 60px}
+h1{font-size:22px;margin:0 0 6px;font-weight:600}
+p.sub{margin:0 0 26px;color:#a9a49a;max-width:880px}
+.row{display:flex;gap:34px;flex-wrap:wrap;align-items:flex-start}
+.col{width:300px}
+.col h2{font-size:16px;margin:0 0 4px}
+.col .how{color:#a9a49a;font-size:13px;min-height:60px;margin:0 0 10px}
+.col ul{padding-left:18px;margin:12px 0 0;font-size:13px;color:#c9c4ba}
+.col li{margin-bottom:5px}
+.ph{width:300px;height:600px;background:#0b0b0c;border-radius:26px;border:2px solid #333;overflow:hidden;display:flex;flex-direction:column;user-select:none}
+.bar{height:34px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;letter-spacing:.2em;color:#777}
+.photo{position:relative;width:100%;aspect-ratio:4/3;flex:none;background:linear-gradient(160deg,#6b7f8c,#c9a77a 55%,#3d3a34);overflow:hidden}
+.photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.photo .edge{position:absolute;background:rgba(255,240,205,.9);opacity:0;pointer-events:none}
+.card{padding:14px 18px 6px;flex:1;min-height:0}
+.card .yr{font-size:11px;letter-spacing:.25em;color:#c9a35a}
+.card .ti{font:600 21px/1.2 Georgia,"Times New Roman",serif;margin:2px 0 8px}
+.card .cr{font-size:12px;color:#a9a49a;line-height:1.6}
+.card .cr b{color:#e8e4dc;font-weight:500}
+.film{flex:none;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#050505;position:relative}
+.film::-webkit-scrollbar{display:none}
+.frames{display:flex;width:max-content;padding:14px 105px;
+ background:
+ repeating-linear-gradient(90deg,transparent 0 6px,#2b2b2b 6px 14px,transparent 14px 18px) top/auto 8px repeat-x,
+ repeating-linear-gradient(90deg,transparent 0 6px,#2b2b2b 6px 14px,transparent 14px 18px) bottom/auto 8px repeat-x;
+ background-position:0 3px,0 calc(100% - 3px)}
+.fr{width:90px;flex:none;scroll-snap-align:center;padding:0 3px;cursor:pointer}
+.fr .th{width:84px;height:63px;overflow:hidden;border-radius:2px;background:linear-gradient(160deg,#6b7f8c,#c9a77a 55%,#3d3a34);opacity:.55;transition:opacity .2s,outline-color .2s;outline:2px solid transparent}
+.fr.on .th{opacity:1;outline-color:#c9a35a}
+.fr img{width:100%;height:100%;object-fit:cover;display:block}
+.fr span{display:block;font-size:9px;color:#888;text-align:center;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gate{position:relative}
+.gate::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:0;border-left:1px dashed rgba(201,163,90,.0)}
+.names{flex:none;display:flex;gap:6px;justify-content:center;padding:10px 0 18px}
+.names i{width:22px;height:3px;border-radius:2px;background:#333}
+.names i.on{background:#c9a35a}
+.hint{font-size:11px;color:#777;text-align:center;padding:0 12px 10px;flex:none}
+.note{margin-top:34px;max-width:960px;color:#a9a49a;font-size:13px;border-top:1px solid #333;padding-top:14px}
+#C .photo{cursor:grab;touch-action:none}
+</style></head><body>
+<h1>Sala di proiezione: come scorre la pellicola e come la foto viene "intinta"</h1>
+<p class="sub">Tre modi di fare la stessa cosa, tutti e tre si possono provare qui con il mouse. Guarda soprattutto il gesto e il passaggio da un look all'altro, non i colori: i look qui sono finti (filtri del browser su una foto qualsiasi) e caratteri, tinte e dettagli grafici si decidono dopo.</p>
+<div class="row">
+ <div class="col"><h2>A · Bagno di sviluppo</h2><p class="how">Scorri la pellicola sotto la foto (rotella, trascinamento o clic su un fotogramma). Quando si ferma, il look sale dal basso come se la foto venisse immersa.</p><div class="ph" id="A"></div>
+  <ul><li>Il momento dell'"intingere" è ben visibile, quasi un rito.</li><li>Sfogliare in fretta è più lento: ogni fermata ha la sua immersione.</li><li>Servono le miniature di tutti i look del gruppo.</li></ul></div>
+ <div class="col"><h2>B · Pellicola nel proiettore</h2><p class="how">Scorri la pellicola: il confine tra un fotogramma e il successivo attraversa la foto insieme al tuo dito, come pellicola che passa davanti alla lampada.</p><div class="ph" id="B"></div>
+  <ul><li>Confronti due look fianco a fianco fermandoti a metà.</li><li>Il legame tra pellicola e foto è diretto, senza attese.</li><li>Servono le miniature, e due look pronti a piena grandezza mentre scorri.</li></ul></div>
+ <div class="col"><h2>C · La foto è la pellicola</h2><p class="how">Niente miniature: trascini direttamente la foto a destra o a sinistra e il look vicino entra seguendo il dito. Sotto resta più spazio per la scheda del film.</p><div class="ph" id="C"></div>
+  <ul><li>La foto resta protagonista e la scheda respira.</li><li>Non vedi in anticipo gli altri look: li scopri uno alla volta.</li><li>È il più leggero per il telefono: bastano il look corrente e i due vicini.</li></ul></div>
+</div>
+<p class="note">Cosa manca di proposito in questo bozzetto: il controllo "Intensità", il confronto con l'originale tenendo premuto, la scelta del gruppo di look (ne avrai circa 450, quindi la pellicola mostrerà un gruppo alla volta) e l'ingresso agli aggiustamenti della singola foto. Vengono nei prossimi bozzetti, una volta scelto il gesto.</p>
+<script>
+const SRC='https://picsum.photos/seed/rawcinema-street/900/675';
+const L=[
+ {t:'Originale',y:'',f:'',r:'',c:'none'},
+ {t:'Il conformista',y:1970,f:'Vittorio Storaro',r:'Bernardo Bertolucci',c:'sepia(.35) saturate(1.35) contrast(1.1) hue-rotate(-10deg)'},
+ {t:'The Godfather',y:1972,f:'Gordon Willis',r:'Francis Ford Coppola',c:'sepia(.65) brightness(.82) contrast(1.25) saturate(1.1)'},
+ {t:'Paris, Texas',y:1984,f:'Robby Müller',r:'Wim Wenders',c:'saturate(1.7) contrast(1.05) hue-rotate(8deg)'},
+ {t:'Blade Runner 2049',y:2017,f:'Roger Deakins',r:'Denis Villeneuve',c:'sepia(.55) hue-rotate(-25deg) saturate(1.9) contrast(1.1)'},
+ {t:'Roma',y:2018,f:'Alfonso Cuarón',r:'Alfonso Cuarón',c:'grayscale(1) contrast(1.18)'}];
+const FW=90;
+function build(id,strip){
+ const el=document.getElementById(id);
+ el.innerHTML='<div class="bar">RAWCINEMA</div><div class="photo"><img class="cur" src="'+SRC+'" draggable="false"><img class="inc" src="'+SRC+'" draggable="false" style="clip-path:inset(100% 0 0 0)"><div class="edge"></div></div><div class="card"></div>'+
+ (strip?'<div class="film"><div class="frames">'+L.map((l,i)=>'<div class="fr" data-i="'+i+'"><div class="th"><img src="'+SRC+'" style="filter:'+l.c+'" draggable="false"></div><span>'+l.t+'</span></div>').join('')+'</div></div><div class="hint">scorri la pellicola</div>'
+ :'<div class="names">'+L.map(()=>'<i></i>').join('')+'</div><div class="hint">trascina la foto ← →</div>');
+ const o={el,cur:el.querySelector('.cur'),inc:el.querySelector('.inc'),edge:el.querySelector('.edge'),card:el.querySelector('.card'),film:el.querySelector('.film'),i:0};
+ o.setCard=i=>{const l=L[i];o.card.innerHTML=l.y?'<div class="yr">'+l.y+'</div><div class="ti">'+l.t+'</div><div class="cr">Fotografia <b>'+l.f+'</b><br>Regia <b>'+l.r+'</b><br>Profilo base <b>RNI (esempio)</b></div>':'<div class="yr">&nbsp;</div><div class="ti">Originale</div><div class="cr">La foto senza alcun look.</div>';
+  el.querySelectorAll('.fr').forEach((f,k)=>f.classList.toggle('on',k===i));el.querySelectorAll('.names i').forEach((f,k)=>f.classList.toggle('on',k===i));};
+ o.setCard(0);
+ if(o.film){o.film.addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){o.film.scrollLeft+=e.deltaY;e.preventDefault();}},{passive:false});
+  el.querySelectorAll('.fr').forEach(f=>f.onclick=()=>o.film.scrollTo({left:f.dataset.i*FW,behavior:'smooth'}));
+  let down=null;o.film.addEventListener('pointerdown',e=>{down={x:e.clientX,s:o.film.scrollLeft};});
+  window.addEventListener('pointermove',e=>{if(down&&e.buttons&&e.pointerType==='mouse'){o.film.style.scrollSnapType='none';o.film.scrollLeft=down.s-(e.clientX-down.x);}});
+  window.addEventListener('pointerup',()=>{if(down){down=null;o.film.style.scrollSnapType='';}});}
+ return o;}
+// A: dip from below once the strip settles
+const A=build('A',true);let ta,run=0;
+A.film.addEventListener('scroll',()=>{clearTimeout(ta);const i=Math.max(0,Math.min(L.length-1,Math.round(A.film.scrollLeft/FW)));A.setCard(i);ta=setTimeout(()=>dip(i),160);});
+function dip(i){if(i===A.i)return;const my=++run;A.i=i;A.inc.style.transition='none';A.inc.style.clipPath='inset(100% 0 0 0)';A.inc.style.filter=L[i].c;
+ A.edge.style.cssText='left:0;right:0;height:2px;top:100%;opacity:1;transition:none';
+ A.inc.getBoundingClientRect();
+ A.inc.style.transition='clip-path .8s cubic-bezier(.3,.1,.2,1)';A.inc.style.clipPath='inset(0 0 0 0)';
+ A.edge.style.transition='top .8s cubic-bezier(.3,.1,.2,1),opacity .3s .7s';A.edge.style.top='0%';A.edge.style.opacity='0';
+ setTimeout(()=>{if(my!==run)return;A.cur.style.filter=L[i].c;A.inc.style.transition='none';A.inc.style.clipPath='inset(100% 0 0 0)';},850);}
+// B: the frame line crosses the photo in step with the strip
+const B=build('B',true);
+B.film.addEventListener('scroll',()=>{const p=Math.max(0,Math.min(L.length-1,B.film.scrollLeft/FW));const i=Math.min(L.length-2,Math.floor(p)),f=p-i;
+ B.cur.style.filter=L[i].c;B.inc.style.filter=L[i+1].c;B.inc.style.clipPath='inset(0 0 0 '+((1-f)*100)+'%)';
+ B.edge.style.cssText='top:0;bottom:0;width:2px;left:'+((1-f)*100)+'%;opacity:'+(f>0.01&&f<0.99?1:0);B.setCard(Math.round(p));});
+// C: drag the photo itself
+const C=build('C',false);const cp=C.el.querySelector('.photo');let d=null;
+cp.addEventListener('pointerdown',e=>{cp.setPointerCapture(e.pointerId);d={x:e.clientX,p:0,dir:0};C.inc.style.transition='none';C.edge.style.transition='none';});
+cp.addEventListener('pointermove',e=>{if(!d)return;const dx=e.clientX-d.x;const dir=dx<0?1:-1;const n=C.i+dir;if(n<0||n>=L.length){d.p=0;d.dir=0;C.inc.style.clipPath='inset(0 0 0 100%)';C.edge.style.opacity=0;return;}
+ d.dir=dir;d.p=Math.min(100,Math.abs(dx)/300*100);C.inc.style.filter=L[n].c;
+ C.inc.style.clipPath=dir>0?'inset(0 0 0 '+(100-d.p)+'%)':'inset(0 '+(100-d.p)+'% 0 0)';
+ C.edge.style.cssText='top:0;bottom:0;width:2px;opacity:1;left:'+(dir>0?100-d.p:d.p)+'%';});
+cp.addEventListener('pointerup',()=>{if(!d)return;const g=d;d=null;const ok=g.dir&&g.p>25;C.inc.style.transition='clip-path .3s';C.edge.style.opacity=0;
+ if(ok){C.inc.style.clipPath='inset(0 0 0 0)';const n=C.i+g.dir;C.i=n;C.setCard(n);setTimeout(()=>{C.cur.style.filter=L[n].c;C.inc.style.transition='none';C.inc.style.clipPath='inset(0 0 0 100%)';},320);}
+ else C.inc.style.clipPath=g.dir>0?'inset(0 0 0 100%)':'inset(0 100% 0 0)';});
+C.inc.style.clipPath='inset(0 0 0 100%)';B.inc.style.clipPath='inset(0 0 0 100%)';
+</script></body></html>
