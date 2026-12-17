@@ -133,8 +133,12 @@ the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own 
 ## Open items
 
 - Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports.
-- The phone check is the gate for Stage 1: peak memory, export time, ARW files visible in the Android file picker, one
-  portrait (rotated) file.
+- Phone check (2026-12-17, user's estimates by eye on the S25 Ultra): import fast, preview about 1.5 s, full-size
+  export about 3 to 4 s and completed. Still unchecked: peak memory, one portrait (rotated) file, the export next to
+  Lightroom's.
+- Presets without a film profile and without a year (RNI's 55 toolkit presets, "Fade +1" and the like) are
+  corrections, not looks (the user's distinction): stored, left out of the look menu, and not yet applicable on top
+  of a look. Deciding how they are applied belongs to the editor stage.
 - Before the first push, unpushed history was rewritten (user's approval) to remove values copied from real files
   from test fixtures and the plan; local branches `backup/pre-rewrite-main` and `backup/pre-rewrite-stage1` keep the
   old history and must never be pushed. Still public, pending the user's decision: one sample photo's white-balance

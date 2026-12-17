@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { CrsFile } from '../crs/parseXmp'
-import { lookFromPreset, mergeImport, parseCard, type Look } from './look'
+import { groupLooks, isCorrection, lookFromPreset, mergeImport, parseCard, type Look } from './look'
 
 function makeLook(over: Partial<Look> & { id: string }): Look {
   return {
@@ -98,6 +98,7 @@ describe('lookFromPreset', () => {
       cinematographer: 'Nome Uno',
       director: 'Nome Due',
       description: 'Testo libero.',
+      group: file.group,
       profileUuid: 'BBBB-2222',
       profileName: 'RNI Pellicola Finta',
       profileAmount: 0.8,
@@ -178,5 +179,30 @@ describe('mergeImport', () => {
     mergeImport(existing, [makeLook({ id: 'a', title: 'Nuovo' }), makeLook({ id: 'b' })])
     expect(existing).toHaveLength(1)
     expect(existing[0].title).toBe('Titolo')
+  })
+})
+
+describe('groupLooks', () => {
+  const cinema = (id: string, title: string, year: number) => makeLook({ id, title, year, group: 'Cinema', profileUuid: 'p' })
+  const film = (id: string, title: string) => makeLook({ id, title, year: null, group: 'Alfa pellicole', profileUuid: 'p' })
+
+  it('leaves out corrections, which name no film profile', () => {
+    const fade = makeLook({ id: 'x', title: 'Fade +1', year: null, group: 'Toolkit', profileUuid: null })
+    expect(isCorrection(fade)).toBe(true)
+    expect(isCorrection(makeLook({ id: 's', year: 1960, profileUuid: null }))).toBe(false) // a slider-only look
+    expect(isCorrection(cinema('a', 'A', 1990))).toBe(false)
+    expect(groupLooks([fade, cinema('a', 'A', 1990)])).toEqual([{ group: 'Cinema', looks: [cinema('a', 'A', 1990)] }])
+  })
+
+  it('puts groups of dated looks first, then the others by name, each sorted by year then title', () => {
+    const groups = groupLooks([film('f2', 'Zeta'), cinema('b', 'B', 1999), film('f1', 'Beta'), cinema('a', 'A', 1972)])
+    expect(groups.map((g) => g.group)).toEqual(['Cinema', 'Alfa pellicole'])
+    expect(groups[0].looks.map((l) => l.id)).toEqual(['a', 'b'])
+    expect(groups[1].looks.map((l) => l.id)).toEqual(['f1', 'f2'])
+  })
+
+  it('keeps looks stored without a group together', () => {
+    const old = makeLook({ id: 'o', profileUuid: 'p' })
+    expect(groupLooks([old])).toEqual([{ group: '', looks: [old] }])
   })
 })

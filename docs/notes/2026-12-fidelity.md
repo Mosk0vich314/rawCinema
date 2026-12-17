@@ -273,3 +273,22 @@ Without a stored camera profile the renderer used the identity matrix on raw cam
 camera-to-sRGB matrix (`rgb_cam`, which libraw-wasm 1.6.0 exposes in `color_data`), as design section 3b says: no
 hue/saturation map, no look table, colours only approximate next to Adobe's profile. For the a6700 LibRaw has a
 matrix (its rows sum to 1, as expected).
+
+## First check on the phone (2026-12-17, reported by the user)
+
+Galaxy S25 Ultra, the published app. Times are the user's estimates by eye, not measurements.
+
+- Import of the RNI zip, the zip of the user's looks and the camera profile: "rather fast" (no figure).
+- Opening a photo: about 1.5 s to the preview.
+- Full-resolution JPEG export with one look: about 3 to 4 s, completed.
+- Not checked: peak memory, a portrait photo, the export next to Lightroom's for the same photo and look.
+
+Two findings from the check, both about the screen and not the rendering:
+
+- Android's file picker hid `.zip` and `.dcp` files behind a search while the import input had an extension
+  filter; the filter was removed.
+- The look menu listed every "Normal" preset of the RNI zip together with the user's looks: 414 film presets and the
+  55 presets of "RNI 5 TOOLKIT" ("Fade +1" and the like). The toolkit presets are corrections, not looks: they name no
+  film profile and are meant to be added on top of a look. They are now stored but left out of the look menu, and the
+  menu is grouped by preset group with the user's dated looks first. Applying corrections on top of a look is not
+  built; it belongs to the stage that designs the editor.

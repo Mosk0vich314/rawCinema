@@ -11,7 +11,7 @@ const LABEL = 'Importa profili, look e profilo fotocamera'
  * onBusy: told whether an import runs.
  */
 export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; onBusy?: (busy: boolean) => void } = {}) {
-  const [stored, setStored] = useState<{ profiles: number; looks: number; cameras: number } | null>(null)
+  const [stored, setStored] = useState<{ profiles: number; looks: number; corrections: number; cameras: number } | null>(null)
   const missingCamera = stored !== null && stored.cameras === 0
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null)
   const [report, setReport] = useState<ImportReport | null>(null)
@@ -64,7 +64,8 @@ export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; o
       {failure && <p role="alert">Importazione non riuscita: {failure}</p>}
       {stored && (
         <p>
-          In archivio: {stored.profiles} profili pellicola, {stored.looks} look, {stored.cameras} profili fotocamera
+          In archivio: {stored.profiles} profili pellicola, {stored.looks} look, {stored.corrections} correzioni,{' '}
+          {stored.cameras} profili fotocamera
         </p>
       )}
       {report && <p>Ultima importazione</p>}

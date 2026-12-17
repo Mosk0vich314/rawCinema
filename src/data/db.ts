@@ -1,5 +1,6 @@
 import { openDB } from 'idb'
 import type { DBSchema, IDBPDatabase } from 'idb'
+import { isCorrection } from '../domain/look/look'
 import type { Look, LookSettings } from '../domain/look/look'
 
 /** A film profile (an RNI "Look" settings file): its settings and the table still in Adobe's text encoding. */
@@ -94,13 +95,14 @@ export const db = {
     return (await open()).count('cameras')
   },
   /** How many records of each kind are stored. */
-  async counts(): Promise<{ profiles: number; looks: number; cameras: number }> {
+  async counts(): Promise<{ profiles: number; looks: number; corrections: number; cameras: number }> {
     const database = await open()
-    const [profiles, looks, cameras] = await Promise.all([
+    const [profiles, presets, cameras] = await Promise.all([
       database.count('profiles'),
-      database.count('looks'),
+      database.getAll('looks'),
       database.count('cameras'),
     ])
-    return { profiles, looks, cameras }
+    const corrections = presets.filter(isCorrection).length
+    return { profiles, looks: presets.length - corrections, corrections, cameras }
   },
 }

@@ -16,6 +16,8 @@ export interface Look {
   cinematographer: string
   director: string
   description: string
+  /** The preset group the look came with; absent on looks stored before groups were kept (re-import fills it). */
+  group?: string
   profileUuid: string | null
   profileName: string
   profileAmount: number
@@ -56,6 +58,7 @@ export function lookFromPreset(file: CrsFile, now: string): Look {
     origin: 'imported',
     modifiedInApp: false,
     ...parseCard(file.name, file.description),
+    group: file.group,
     profileUuid: file.lookRef?.uuid || null,
     profileName: file.lookRef?.name ?? '',
     profileAmount: file.lookRef?.amount ?? 1,
@@ -67,6 +70,30 @@ export function lookFromPreset(file: CrsFile, now: string): Look {
     importedAt: now,
     updatedAt: now,
   }
+}
+
+/**
+ * A preset that names no film profile and carries no year is a correction (RNI's toolkit: "Fade +1", "Analog
+ * Softness +1" and the like): a few sliders meant to be added to a photo that already has a look, not a look of its
+ * own. A slider-only look of the user's, named "YYYY · Title" like the others, stays a look.
+ */
+export const isCorrection = (look: Look): boolean => look.profileUuid === null && look.year === null
+
+/**
+ * The looks for the look menu, by preset group, corrections left out. Groups whose looks carry a year (the user's
+ * cinema looks) come first, then the others by name; inside a group looks go by year, then title.
+ */
+export function groupLooks(looks: Look[]): { group: string; looks: Look[] }[] {
+  const groups = new Map<string, Look[]>()
+  for (const look of looks) {
+    if (isCorrection(look)) continue
+    const group = look.group ?? ''
+    groups.set(group, [...(groups.get(group) ?? []), look])
+  }
+  const dated = (list: Look[]) => list.some((l) => l.year !== null)
+  return [...groups.entries()]
+    .map(([group, list]) => ({ group, looks: [...list].sort(byYearThenTitle) }))
+    .sort((a, b) => Number(dated(b.looks)) - Number(dated(a.looks)) || a.group.localeCompare(b.group))
 }
 
 /** Order of looks on screen: by year (looks without one last), then by title. */

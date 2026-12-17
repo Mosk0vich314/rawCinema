@@ -102,12 +102,13 @@ async function openPhoto(name = 'DSC01985.ARW') {
 
 describe('Workbench', () => {
   it('lists the stored looks by year, then title, after "Nessun look", and disables export until a photo is open', async () => {
-    await db.putLooks([look('a', 'Matrix', 1999), look('b', 'Titolo', 1972), look('c', 'Altro', 1972), look('d', 'Senza anno', null)])
+    await db.putLooks([look('a', 'Matrix', 1999), look('b', 'Titolo', 1972), look('c', 'Altro', 1972), look('d', 'Senza anno', null, 'p'), look('e', 'Fade +1', null)])
     render(<Workbench />)
     expect(screen.getByRole('button', { name: 'Apri foto' })).toBeEnabled()
     expect(exportButton()).toBeDisabled()
     await screen.findByRole('option', { name: '1999 · Matrix' })
     const options = within(select()).getAllByRole('option').map((o) => o.textContent)
+    // 'Fade +1' names no film profile and has no year: a correction, not a look.
     expect(options).toEqual(['Nessun look', '1972 · Altro', '1972 · Titolo', '1999 · Matrix', 'Senza anno'])
     await openPhoto()
     expect(exportButton()).toBeEnabled()

@@ -8,7 +8,7 @@ import type { ChangeEvent, CSSProperties } from 'react'
 import { db } from '../data/db'
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp } from '../domain/dcp/parseDcp'
-import { byYearThenTitle, type Look } from '../domain/look/look'
+import { groupLooks, type Look } from '../domain/look/look'
 import { buildRecipe, defaultRecipeOptions } from '../domain/recipe/buildRecipe'
 import type { RenderRecipe } from '../domain/recipe/layer'
 import { decodeRaw, type RawImage } from '../engine/decode/decoder'
@@ -122,7 +122,7 @@ export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: 
   useEffect(() => {
     let live = true
     db.getLooks()
-      .then((all) => live && setLooks([...all].sort(byYearThenTitle)))
+      .then((all) => live && setLooks(all))
       .catch((e) => live && setError(messageOf(e)))
     return () => {
       live = false
@@ -274,10 +274,14 @@ export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: 
         <label htmlFor={selectId}>Look</label>
         <select id={selectId} style={control} value={lookId} disabled={busy !== null} onChange={(e) => setLookId(e.currentTarget.value)}>
           <option value="">Nessun look</option>
-          {looks.map((l) => (
-            <option key={l.id} value={l.id}>
-              {l.year === null ? l.title : `${l.year} · ${l.title}`}
-            </option>
+          {groupLooks(looks).map(({ group, looks: inGroup }) => (
+            <optgroup key={group} label={group || 'Altri look'}>
+              {inGroup.map((l) => (
+                <option key={l.id} value={l.id}>
+                  {l.year === null ? l.title : `${l.year} · ${l.title}`}
+                </option>
+              ))}
+            </optgroup>
           ))}
         </select>
       </div>
