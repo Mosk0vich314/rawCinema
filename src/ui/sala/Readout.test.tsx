@@ -13,8 +13,9 @@ const timings: StripTimings = {
 }
 
 describe('Readout', () => {
-  it('shows the five lines with the times in whole milliseconds', () => {
-    render(<Readout timings={timings} />)
+  it('shows the six lines with the times in whole milliseconds', () => {
+    render(<Readout timings={timings} reduceMs={84.6} />)
+    expect(screen.getByText('Riduzione: 85 ms')).toBeInTheDocument()
     expect(screen.getByText('Primo fotogramma: 123 ms')).toBeInTheDocument()
     expect(screen.getByText('Fotogrammi visibili: 456 ms')).toBeInTheDocument()
     expect(screen.getByText('Bobina intera: 7890 ms')).toBeInTheDocument()
@@ -33,5 +34,11 @@ describe('Readout', () => {
     expect(screen.getByText('Fotogrammi visibili: in corso')).toBeInTheDocument()
     expect(screen.getByText('Bobina intera: in corso')).toBeInTheDocument()
     expect(screen.getByText('Grafica interrotta: 0 volte')).toBeInTheDocument()
+  })
+
+  it('leaves out the reduction time until it is known', () => {
+    render(<Readout timings={timings} reduceMs={null} />)
+    expect(screen.queryByText(/^Riduzione/)).toBeNull()
+    expect(screen.getAllByText(/: /)).toHaveLength(5)
   })
 })

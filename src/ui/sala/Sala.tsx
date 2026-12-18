@@ -77,6 +77,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const [sheetOpen, setSheetOpen] = useState(false)
   const [readoutOpen, setReadoutOpen] = useState(false)
   const [timings, setTimings] = useState<StripTimings>(NO_TIMINGS)
+  /** Milliseconds taken to reduce the open photo to frame size (frameSize and reduceFraming); null before the first. */
+  const [reduceMs, setReduceMs] = useState<number | null>(null)
   /** The frames' bitmaps by index, as the strip renderer hands them over. */
   const [bitmaps, setBitmaps] = useState<ReadonlyMap<number, ImageBitmap>>(() => new Map())
   /** Width / height of the open photo's framing, which the strip frames follow. */
@@ -111,6 +113,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /** The frames the strip renderer was last given. */
   const stripFramesRef = useRef<(Look | null)[] | null>(null)
   const exportingRef = useRef(false)
+  /** Context losses of the strip renderers already destroyed (one is made again after each export). */
+  const pastLossesRef = useRef(0)
 
   useEffect(() => {
     let live = true
@@ -144,7 +148,11 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     let live = true
     recipes
       .get(applied)
-      .then((lookRecipe) => live && setShown({ lookId: applied?.id ?? null, lookRecipe }))
+      .then((lookRecipe) => {
+        if (!live) return
+        setShown({ lookId: applied?.id ?? null, lookRecipe })
+        setLookError(null)
+      })
       .catch((e) => live && setLookError(messageOf(e)))
     return () => {
       live = false
@@ -187,6 +195,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     const strip = stripRef.current
     stripRef.current = null
     stripFramesRef.current = null
+    if (strip) pastLossesRef.current += strip.timings().contextLosses
     strip?.destroy()
     setBitmaps(new Map())
   }
@@ -194,8 +203,10 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   // A new photo: a new reduced copy for the strip.
   useEffect(() => {
     if (!photo || !preview) return
+    const started = performance.now()
     const [w, h] = frameSize(preview.crop, FRAME_HEIGHT, window.devicePixelRatio || 1)
     reducedRef.current = { image: reduceFraming(preview, w, h), camera: photo.camera }
+    setReduceMs(performance.now() - started)
     startStrip()
     // Only a new photo makes a new copy; the preview changes alone after an export.
   }, [photo])
@@ -223,7 +234,11 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
 
   useEffect(() => {
     if (!readoutOpen) return
-    const read = () => setTimings(stripRef.current?.timings() ?? NO_TIMINGS)
+    // The readout counts the context losses of the whole session, across the strip renderers made after exports.
+    const read = () => {
+      const now = stripRef.current?.timings() ?? NO_TIMINGS
+      setTimings({ ...now, contextLosses: pastLossesRef.current + now.contextLosses })
+    }
     read()
     const timer = window.setInterval(read, READOUT_EVERY_MS)
     return () => clearInterval(timer)
@@ -303,7 +318,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         <FilmStrip frames={frames} bitmaps={bitmaps} centre={centre} onCentre={setCentre} frameWidth={frameWidth} frameHeight={FRAME_HEIGHT} />
       )}
       <div className="sala-scroll">
-        {readoutOpen && <Readout timings={timings} />}
+        {readoutOpen && <Readout timings={timings} reduceMs={reduceMs} />}
         {busy === 'open' && (
           <p role="status" className="sala-status">
             Apertura della foto in corso…

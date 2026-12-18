@@ -5,10 +5,12 @@ import './sala.css'
 
 const ms = (value: number | null): string => (value === null ? 'in corso' : `${Math.round(value)} ms`)
 
-/** Lines of text: "Primo fotogramma: 123 ms", "Fotogrammi visibili: 456 ms", "Bobina intera: 7890 ms",
- *  "Fotogrammi: 37 da 336 x 252", "Grafica interrotta: 0 volte"; a time not reached yet reads "in corso". */
-export function Readout({ timings }: { timings: StripTimings }) {
+/** Lines of text: "Riduzione: 85 ms" (once reduceMs is known), "Primo fotogramma: 123 ms", "Fotogrammi visibili: 456 ms",
+ *  "Bobina intera: 7890 ms", "Fotogrammi: 37 da 336 x 252", "Grafica interrotta: 0 volte"; a strip time not reached yet
+ *  reads "in corso". reduceMs: the time taken to reduce the open photo to frame size, null until known. */
+export function Readout({ timings, reduceMs = null }: { timings: StripTimings; reduceMs?: number | null }) {
   const lines = [
+    ...(reduceMs === null ? [] : [`Riduzione: ${Math.round(reduceMs)} ms`]),
     `Primo fotogramma: ${ms(timings.firstFrameMs)}`,
     `Fotogrammi visibili: ${ms(timings.visibleMs)}`,
     `Bobina intera: ${ms(timings.reelMs)}`,

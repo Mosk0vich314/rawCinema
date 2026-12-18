@@ -164,7 +164,6 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, 'share')
 })
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const exportButton = () => screen.getByRole('button', { name: 'Esporta' })
 const openButton = () => screen.getByRole('button', { name: 'Apri foto' })
 const reelButton = () => screen.getByRole('button', { name: /bobina|^Bobina|Altri look/i })
@@ -326,14 +325,19 @@ describe('Sala', () => {
     await openPhoto()
     await screen.findByRole('option', { name: 'Uno' })
     const expected = await recipeOf(uno)
-    const started = performance.now()
-    centreOn(1)
-    expect(cardTitle()).toBe('Uno')
-    expect(drawn()).not.toContainEqual(expected)
-    await sleep(REST_MS / 2)
-    expect(drawn()).not.toContainEqual(expected)
+    // Fake timers only around the rest: the strip's clock, not the wall clock, decides.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      centreOn(1)
+      expect(cardTitle()).toBe('Uno')
+      act(() => vi.advanceTimersByTime(REST_MS - 1))
+      await act(async () => {})
+      expect(drawn()).not.toContainEqual(expected)
+      act(() => vi.advanceTimersByTime(1))
+    } finally {
+      vi.useRealTimers()
+    }
     await waitFor(() => expect(drawn()).toContainEqual(expected))
-    expect(performance.now() - started).toBeGreaterThanOrEqual(REST_MS)
   })
 
   it('draws only the last of three frames passed over within REST_MS', async () => {
@@ -343,12 +347,21 @@ describe('Sala', () => {
     await openPhoto()
     await screen.findByRole('option', { name: 'Uno' })
     const recipes = await Promise.all([uno, due, tre].map(recipeOf))
-    centreOn(1)
-    centreOn(2)
-    centreOn(3)
-    expect(cardTitle()).toBe('Tre')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      centreOn(1)
+      act(() => vi.advanceTimersByTime(REST_MS - 1))
+      centreOn(2)
+      act(() => vi.advanceTimersByTime(REST_MS - 1))
+      centreOn(3)
+      expect(cardTitle()).toBe('Tre')
+      // Well past the rest of every frame passed over: only the last one's timer is left to fire.
+      act(() => vi.advanceTimersByTime(REST_MS * 3))
+    } finally {
+      vi.useRealTimers()
+    }
     await waitFor(() => expect(drawn()).toContainEqual(recipes[2]))
-    await sleep(REST_MS * 2)
+    await waitApplied()
     expect(drawn()).not.toContainEqual(recipes[0])
     expect(drawn()).not.toContainEqual(recipes[1])
     expect(drawn().filter((r) => JSON.stringify(r) === JSON.stringify(recipes[2]))).toHaveLength(1)
@@ -483,8 +496,35 @@ describe('Sala', () => {
     fireEvent.click(heading)
     expect(screen.getByText('Primo fotogramma: 123 ms')).toBeInTheDocument()
     expect(screen.getByText('Bobina intera: in corso')).toBeInTheDocument()
+    expect(screen.getByText(/^Riduzione: \d+ ms$/)).toBeInTheDocument()
     fireEvent.click(heading)
     expect(screen.queryByText('Primo fotogramma: 123 ms')).toBeNull()
+  })
+
+  it('keeps counting context losses across the strip renderer made again after an export', async () => {
+    render(<Sala />)
+    await openPhoto()
+    strips[0].timings.mockReturnValue({ ...TIMINGS, contextLosses: 2 })
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(strips).toHaveLength(2)
+    strips[1].timings.mockReturnValue({ ...TIMINGS, contextLosses: 1 })
+    fireEvent.click(screen.getByRole('button', { name: 'rawCinema' }))
+    expect(screen.getByText('Grafica interrotta: 3 volte')).toBeInTheDocument()
+  })
+
+  it('clears the message of a look whose recipe could not be read once another look loads', async () => {
+    vi.spyOn(db, 'getProfile').mockRejectedValue(new Error('lettura non riuscita'))
+    await db.putLooks([look('a', 'Guasto', 1970, 'P1'), look('b', 'Buono', 1980)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Guasto' })
+    centreOn(1)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Errore: lettura non riuscita')
+    expect(screen.getByRole('img', { name: /^Foto: / })).toHaveAttribute('aria-busy', 'true')
+    centreOn(2)
+    await waitApplied()
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('reloads the looks after an import', async () => {
