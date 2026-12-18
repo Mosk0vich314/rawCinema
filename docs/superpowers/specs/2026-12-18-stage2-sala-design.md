@@ -1,6 +1,6 @@
 # rawCinema Stage 2: sala di proiezione
 
-Date: 2026-12-18. Status: draft, waiting for the user's approval. Parent design:
+Date: 2026-12-18. Status: approved by the user on 2026-12-18. Parent design:
 `docs/superpowers/specs/2026-12-16-rawcinema-design.md` (its markers apply here too: **[user]** decided by the user,
 **[call]** Claude's choice the user has not confirmed and can overrule, **[verify]** an assumption not yet checked).
 
