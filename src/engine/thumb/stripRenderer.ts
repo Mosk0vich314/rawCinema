@@ -234,8 +234,13 @@ export function createStripRenderer(deps: {
       if (destroyed) return
       photo = { image, camera }
       if (current) {
-        current.renderer.setImage(image)
-        current.renderer.setCamera(camera)
+        try {
+          current.renderer.setImage(image)
+          current.renderer.setCamera(camera)
+        } catch {
+          // A lost context that is not restored yet refuses the image: the loop makes a fresh renderer for it.
+          dropRenderer()
+        }
       }
       restart()
     },

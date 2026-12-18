@@ -198,6 +198,25 @@ describe('strip renderer', () => {
     expect(t.strip.timings().frameWidth).toBe(3)
   })
 
+  it('drops a renderer that refuses the next photo and renders it on a fresh one', async () => {
+    const t = setup()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(2), 0, 1)
+    await t.drain()
+    // A lost context, not restored yet, refuses a new image.
+    t.renderers[0].setImage.mockImplementation(() => {
+      throw new Error('the image exceeds the GPU limit of null')
+    })
+    const other: SourceImage = { width: 3, height: 2, data: new Uint16Array(18) }
+    expect(() => t.strip.setPhoto(other, CAMERA)).not.toThrow()
+    expect(t.renderers[0].destroy).toHaveBeenCalledTimes(1)
+    t.reports.length = 0
+    await t.drain()
+    expect(t.makeRenderer).toHaveBeenCalledTimes(2)
+    expect(t.renderers[1].setImage).toHaveBeenCalledWith(other)
+    expect(t.reports.map(([i]) => i)).toEqual([0, 1])
+  })
+
   it('with cap 3, reports the frame dropped for a fourth one as null and closes its bitmap', async () => {
     const t = setup({ cap: 3 })
     t.strip.setPhoto(PHOTO, CAMERA)
