@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><title>rawCinema · sala di proiezione · bozzetto 6 · bagno bagnato</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17171a;color:#e8e4dc;font:15px/1.5 system-ui,"Segoe UI",sans-serif;padding:28px 24px 60px}
+h1{font-size:22px;margin:0 0 6px;font-weight:600}
+p.sub{margin:0 0 18px;color:#a9a49a;max-width:880px}
+.tools{margin:0 0 26px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+button{background:#26262a;color:#e8e4dc;border:1px solid #444;border-radius:6px;padding:7px 14px;font:inherit;cursor:pointer}
+label{color:#c9c4ba;font-size:14px}
+.row{display:flex;gap:30px;flex-wrap:wrap;align-items:flex-start}
+.col{width:340px}
+.col h2{font-size:16px;margin:0 0 4px}
+.col .how{color:#a9a49a;font-size:13px;min-height:78px;margin:0 0 10px}
+.photo{position:relative;width:340px;aspect-ratio:4/3;overflow:hidden;background:#000;cursor:pointer}
+.photo canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+</style></head><body>
+<h1>Bozzetto 6 · il bagno di sviluppo con effetto bagnato</h1>
+<p class="sub">Quattro modi di far salire il nuovo look. Il passaggio dura 0,8 secondi come nell'app e si ripete da solo;
+un tocco sulla foto lo fa ripartire. La scena è disegnata, non è una fotografia.</p>
+<div class="tools"><button id="again">Ripeti</button><label><input type="checkbox" id="slow"> Rallenta 4 volte</label></div>
+<svg width="0" height="0" style="position:absolute"><filter id="wob" x="0" y="0" width="100%" height="100%">
+<feTurbulence id="turb" type="fractalNoise" baseFrequency="0.012 0.05" numOctaves="2" seed="3" result="n"/>
+<feDisplacementMap id="disp" in="SourceGraphic" in2="n" scale="0" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+<div class="row" id="row"></div>
+<script>
+const W = 680, H = 510, DIP = 800, TAIL = 500
+const variants = [
+  { id: 'A', name: 'A · Com\'è ora', how: 'Bordo dritto e una riga chiara che sale.', wave: 0, glow: 0, wet: 0, wob: 0 },
+  { id: 'B', name: 'B · Pelo del liquido', how: 'Il bordo ondeggia come la superficie di una bacinella e ha un riflesso chiaro appena sotto.', wave: 1, glow: 1, wet: 0, wob: 0 },
+  { id: 'C', name: 'C · Bagnato che asciuga', how: 'Come B, e in più la parte appena emersa è lucida e un poco più scura, poi asciuga in mezzo secondo.', wave: 1, glow: 1, wet: 1, wob: 0 },
+  { id: 'D', name: 'D · Sotto il liquido', how: 'Come C, e in più la parte immersa tremola come vista attraverso l\'acqua, poi si ferma. È la più pesante per il telefono.', wave: 1, glow: 1, wet: 1, wob: 1 },
+]
+const looks = [
+  { sky: ['#8fb3c4', '#d7e3e4'], mount: '#e9eef0', shade: '#7f97a8', hill: '#27443a', tree: '#16281f', house: '#e6e2d6' },
+  { sky: ['#b08a55', '#e6c995'], mount: '#f1dfbd', shade: '#8a6a45', hill: '#3a2c1b', tree: '#1c140c', house: '#f0d9a8' },
+]
+function scene(look) {
+  const c = document.createElement('canvas'); c.width = W; c.height = H
+  const g = c.getContext('2d')
+  const sky = g.createLinearGradient(0, 0, 0, H * 0.7); sky.addColorStop(0, look.sky[0]); sky.addColorStop(1, look.sky[1])
+  g.fillStyle = sky; g.fillRect(0, 0, W, H)
+  const poly = (pts, fill) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x * W, y * H) : g.moveTo(x * W, y * H))); g.closePath(); g.fillStyle = fill; g.fill() }
+  poly([[0.18, 0.75], [0.36, 0.3], [0.47, 0.2], [0.56, 0.27], [0.7, 0.24], [0.88, 0.55], [0.95, 0.75]], look.mount)
+  poly([[0.47, 0.2], [0.52, 0.42], [0.44, 0.6], [0.6, 0.75], [0.3, 0.75], [0.36, 0.3]], look.shade)
+  poly([[0, 0.3], [0.2, 0.55], [0.5, 0.82], [0, 0.9]], look.hill)
+  poly([[1, 0.4], [0.8, 0.6], [0.55, 0.85], [1, 0.9]], look.hill)
+  poly([[0, 0.78], [1, 0.74], [1, 1], [0, 1]], look.tree)
+  for (let i = 0; i < 26; i++) { const x = (i * 0.0391 + 0.01) % 1, h = 0.1 + ((i * 37) % 9) / 90; poly([[x - 0.025, 0.86], [x, 0.86 - h], [x + 0.025, 0.86]], look.tree) }
+  g.fillStyle = look.house; g.fillRect(W * 0.08, H * 0.72, W * 0.16, H * 0.22); g.fillRect(W * 0.72, H * 0.7, W * 0.12, H * 0.1)
+  return c
+}
+const scenes = looks.map(scene)
+const ease = (t) => { // cubic-bezier(0.3, 0.1, 0.2, 1), solved by bisection
+  const bez = (a, b, s) => 3 * a * s * (1 - s) ** 2 + 3 * b * s * s * (1 - s) + s ** 3
+  let lo = 0, hi = 1
+  for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; bez(0.3, 0.2, m) < t ? (lo = m) : (hi = m) }
+  return bez(0.1, 1, (lo + hi) / 2)
+}
+const stages = variants.map((v) => {
+  const col = document.createElement('div'); col.className = 'col'
+  col.innerHTML = '<h2></h2><p class="how"></p><div class="photo"><canvas class="new"></canvas><canvas class="top"></canvas></div>'
+  col.querySelector('h2').textContent = v.name; col.querySelector('.how').textContent = v.how
+  document.getElementById('row').append(col)
+  const [nw, top] = col.querySelectorAll('canvas')
+  for (const c of [nw, top]) { c.width = W; c.height = H }
+  if (v.wob) nw.style.filter = 'url(#wob)'
+  col.querySelector('.photo').onclick = start
+  return { v, nw: nw.getContext('2d'), top: top.getContext('2d') }
+})
+let from = 0, t0 = 0
+function start() { from = 1 - from; t0 = performance.now() }
+document.getElementById('again').onclick = start
+function edgeY(v, x, level, p, time) { // x in px, p progress 0..1
+  if (!v.wave) return level
+  const amp = 9 * Math.sin(Math.PI * Math.min(1, p)) ** 0.6 + 1.5
+  return level + amp * (Math.sin(x * 0.018 + time * 0.007) * 0.6 + Math.sin(x * 0.041 - time * 0.011) * 0.4)
+}
+function tick(now) {
+  const k = document.getElementById('slow').checked ? 4 : 1
+  const el = (now - t0) / k, p = Math.min(1, el / DIP), tail = Math.max(0, Math.min(1, (el - DIP) / TAIL))
+  const level = H * (1 - ease(p)) + (p < 1 ? 0 : -20)
+  for (const { v, nw, top } of stages) {
+    nw.drawImage(scenes[1 - from], 0, 0)
+    top.clearRect(0, 0, W, H)
+    const path = (close) => { top.beginPath(); for (let x = 0; x <= W; x += 8) { const y = edgeY(v, x, level, p, el); x ? top.lineTo(x, y) : top.moveTo(x, y) } if (close) { top.lineTo(W, close); top.lineTo(0, close); top.closePath() } }
+    if (p < 1) { // the previous picture, kept above the liquid
+      top.save(); path(-40); top.clip(); top.drawImage(scenes[from], 0, 0); top.restore()
+    }
+    if (v.wet && tail < 1) { // the wet part: darker and glossy just under the surface, drying behind it
+      const dry = 1 - tail, depth = 150
+      top.save(); path(H + 40); top.clip()
+      const g = top.createLinearGradient(0, level, 0, level + depth)
+      g.addColorStop(0, 'rgba(10,6,0,' + 0.32 * dry + ')'); g.addColorStop(1, 'rgba(10,6,0,0)')
+      top.fillStyle = g; top.fillRect(0, level - 20, W, depth + 40)
+      top.globalCompositeOperation = 'screen'
+      for (let i = 0; i < 5; i++) { // gloss streaks sliding down
+        const sx = ((i * 0.23 + 0.07) % 1) * W, sy = level + 14 + ((el * 0.05 + i * 31) % (depth - 30))
+        const r = top.createRadialGradient(sx, sy, 0, sx, sy, 90)
+        r.addColorStop(0, 'rgba(255,246,225,' + 0.2 * dry * (1 - (sy - level) / depth) + ')'); r.addColorStop(1, 'rgba(255,246,225,0)')
+        top.fillStyle = r; top.fillRect(sx - 90, sy - 26, 180, 52)
+      }
+      top.restore()
+    }
+    if (p < 1) {
+      if (v.glow) { // the bright meniscus under the surface
+        top.save(); path(H + 40); top.clip()
+        const g = top.createLinearGradient(0, level - 10, 0, level + 26)
+        g.addColorStop(0, 'rgba(255,244,215,0.55)'); g.addColorStop(1, 'rgba(255,244,215,0)')
+        top.fillStyle = g; top.fillRect(0, level - 12, W, 40); top.restore()
+      }
+      path(0); top.lineWidth = v.wave ? 3 : 4; top.strokeStyle = 'rgba(255,240,205,0.9)'; top.stroke()
+    }
+  }
+  document.getElementById('disp').setAttribute('scale', String(7 * (p < 1 ? Math.sin(Math.PI * Math.min(1, p * 1.4) / 2) : 1 - tail)))
+  document.getElementById('turb').setAttribute('baseFrequency', '0.012 ' + (0.05 + 0.01 * Math.sin(el * 0.004)).toFixed(4))
+  if (el > (DIP + TAIL) + 1500) start()
+  requestAnimationFrame(tick)
+}
+start(); requestAnimationFrame(tick)
+</script></body></html>
