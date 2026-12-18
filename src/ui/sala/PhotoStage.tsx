@@ -6,7 +6,7 @@ import type { CSSProperties } from 'react'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import type { RawImage } from '../../engine/decode/decoder'
 import type { PhotoSession } from './usePhotoSession'
-import { DIP_MS, DRY_MS, paintDip } from './dipPaint'
+import { DIP_MS, DRY_MS, OVERLAY_MAX_WIDTH, paintDip } from './dipPaint'
 import './sala.css'
 
 export { DIP_MS, DRY_MS }
@@ -38,7 +38,7 @@ export function PhotoStage({
   const layerRef = useRef<HTMLDivElement>(null)
   /** The recipe on the canvas when the photo is not pressed, its dip key, and the preview it was drawn on. */
   const drawnRef = useRef<{ preview: RawImage; recipe: RenderRecipe; dipKey: string } | null>(null)
-  const dipRef = useRef<{ node: HTMLElement; timer: number; frame: number } | null>(null)
+  const dipRef = useRef<{ nodes: HTMLElement[]; timer: number; frame: number } | null>(null)
   const pressedRef = useRef(false)
   const [pressed, setPressed] = useState(false)
   // A restored context has lost its picture: draw again what should be on screen, with the latest props.
@@ -51,11 +51,12 @@ export function PhotoStage({
     if (!dip) return
     clearTimeout(dip.timer)
     cancelAnimationFrame(dip.frame)
-    dip.node.remove()
+    for (const node of dip.nodes) node.remove()
     dipRef.current = null
   }
 
-  /** Keeps a copy of the previous picture, draws next on the canvas and paints the dip on an overlay, frame by frame. */
+  /** Lays a copy of the previous picture over the canvas, draws next underneath, and frame by frame clips the copy away
+   *  from the bottom while a smaller overlay paints the liquid surface (paintDip). */
   function dip(previous: RenderRecipe, next: RenderRecipe): void {
     endDip()
     const canvas = canvasRef.current
@@ -68,25 +69,33 @@ export function PhotoStage({
     // it: the previous picture is drawn again and copied in the same task, with nothing awaited in between.
     session.draw(previous)
     const copy = document.createElement('canvas')
-    const overlay = document.createElement('canvas')
-    overlay.className = 'sala-dip'
-    for (const c of [copy, overlay]) {
-      c.width = canvas.width
-      c.height = canvas.height
-    }
+    copy.className = 'sala-dip'
+    copy.width = canvas.width
+    copy.height = canvas.height
     copy.getContext('2d')?.drawImage(canvas, 0, 0)
     session.draw(next)
+    const overlay = document.createElement('canvas')
+    overlay.className = 'sala-dip-surface'
+    const scale = Math.min(1, OVERLAY_MAX_WIDTH / Math.max(1, canvas.width))
+    overlay.width = Math.max(1, Math.round(canvas.width * scale))
+    overlay.height = Math.max(1, Math.round(canvas.height * scale))
     const context = overlay.getContext('2d')
-    // The first frame is painted before the browser shows the new picture, so the previous one never blinks away.
-    if (context) paintDip(context, copy, 0)
-    layer.append(overlay)
     const start = performance.now()
-    const current = { node: overlay, timer: window.setTimeout(endDip, DIP_MS + DRY_MS), frame: 0 }
-    const paint = (): void => {
-      if (context) paintDip(context, copy, performance.now() - start)
-      current.frame = requestAnimationFrame(paint)
+    const frame = (): void => {
+      // Without a 2D context the copy simply stays until the dip ends.
+      if (!context) return
+      const whole = paintDip(context, copy, performance.now() - start)
+      copy.style.clipPath = `inset(0 0 ${((1 - whole) * 100).toFixed(3)}% 0)`
     }
-    current.frame = requestAnimationFrame(paint)
+    // The first frame is painted before the browser shows the new picture, so the previous one never blinks away.
+    frame()
+    layer.append(copy, overlay)
+    const current = { nodes: [copy, overlay], timer: window.setTimeout(endDip, DIP_MS + DRY_MS), frame: 0 }
+    const loop = (): void => {
+      frame()
+      current.frame = requestAnimationFrame(loop)
+    }
+    current.frame = requestAnimationFrame(loop)
     dipRef.current = current
   }
 

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { contextStub } from './canvas.testutil'
 import { DIP_MS, DRY_MS, dipEase, paintDip } from './dipPaint'
 
@@ -15,21 +15,35 @@ describe('dipEase', () => {
 })
 
 describe('paintDip', () => {
-  const previous = {} as CanvasImageSource
+  const previous = { width: 1360, height: 1020 } as HTMLCanvasElement
+  const drawn = (drawImage: ReturnType<typeof vi.fn>) => drawImage.mock.calls.filter((call) => call[0] === previous)
 
-  it('keeps the previous picture on the overlay while the surface rises', () => {
+  beforeEach(() => {
+    // jsdom has no 2D canvas: the gloss sprite gets a stub.
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(() => contextStub(vi.fn()))
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  it('leaves the previous picture whole at the start and draws only a strip of it at the surface', () => {
     const drawImage = vi.fn()
-    paintDip(contextStub(drawImage), previous, 0)
-    paintDip(contextStub(drawImage), previous, DIP_MS / 2)
-    expect(drawImage).toHaveBeenCalledTimes(2)
-    expect(drawImage).toHaveBeenCalledWith(previous, 0, 0)
+    // The stub context is 680 x 510, half the size of previous.
+    expect(paintDip(contextStub(drawImage), previous, 0)).toBeGreaterThan(0.98)
+    const whole = paintDip(contextStub(drawImage), previous, DIP_MS / 2)
+    expect(whole).toBeGreaterThan(0)
+    expect(whole).toBeLessThan(0.5)
+    const strip = drawn(drawImage).at(-1)!
+    expect(strip[1]).toBe(0) // from the left edge of previous
+    expect(strip[3]).toBe(1360) // its whole width
+    expect(strip[4]).toBeLessThan(120) // a strip, not the picture
+    expect(strip[2]).toBeCloseTo(strip[6] * 2) // rows of previous match rows of the overlay
+    expect(strip[6]).toBeLessThanOrEqual(whole * 510)
   })
 
   it('no longer draws the previous picture while the wet part dries, or after', () => {
     const drawImage = vi.fn()
-    paintDip(contextStub(drawImage), previous, DIP_MS)
+    expect(paintDip(contextStub(drawImage), previous, DIP_MS)).toBe(0)
     paintDip(contextStub(drawImage), previous, DIP_MS + DRY_MS / 2)
     paintDip(contextStub(drawImage), previous, DIP_MS + DRY_MS + 100)
-    expect(drawImage).not.toHaveBeenCalled()
+    expect(drawn(drawImage)).toHaveLength(0)
   })
 })

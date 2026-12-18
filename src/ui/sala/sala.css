@@ -153,7 +153,8 @@
 }
 
 .sala-canvas,
-.sala-dip {
+.sala-dip,
+.sala-dip-surface {
   position: absolute;
   inset: 0;
   display: block;
