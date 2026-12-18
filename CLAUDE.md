@@ -17,7 +17,7 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   `tests/e2e/smoke.mjs`: the production build in headless Chromium on a phone-sized viewport, offline through the
   service worker, and (when `tools/local.json` exists) a real import, a photo opened in the sala, the strip stopped on
   the first look until its frame is rendered, a screenshot of the sala (`sala.png`, in the screenshot folder outside
-  the repository) and the export; then `tests/e2e/update.mjs`:
+  the repository) and the export and a change of reel from far along the strip; then `tests/e2e/update.mjs`:
   two builds whose decoder worker differs, served one after the other, check that the open app still opens photos
   after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting version only when no
   photo is open and nothing runs). Neither `test:gpu` nor `e2e`
