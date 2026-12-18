@@ -12,6 +12,7 @@ import { exportJpeg } from '../../engine/export/exportJpeg'
 import { ContextLost, createRenderer, RendererUnavailable, type Renderer } from '../../engine/gl/renderer'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
 import { REST_MS, Sala } from './Sala'
+import { snapToMountedFrames } from './strip.testutil'
 
 vi.mock('../../engine/decode/decoder', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../engine/decode/decoder')>()),
@@ -186,6 +187,7 @@ async function openPhoto(name = 'DSC01985.ARW') {
 /** Scrolls the strip until frame index is in the middle. */
 function centreOn(index: number) {
   const list = strip()
+  fireEvent.pointerDown(list) // a finger on the strip
   list.scrollLeft = index * PITCH
   fireEvent.scroll(list)
 }
@@ -413,6 +415,30 @@ describe('Sala', () => {
     await waitFor(() => expect(drawn().at(-1)).toEqual(NO_LOOK.recipe))
     await waitApplied()
     expect(localStorage.getItem(REEL_KEY)).toBe('Bobina B')
+  })
+
+  it('opens a reel that lacks the look on "Originale" when the strip rested far along a long reel', async () => {
+    const reelA = Array.from({ length: 30 }, (_, i) => look('a' + i, 'A ' + (i + 1), 1901 + i, null, 'Bobina A'))
+    const reelB = Array.from({ length: 16 }, (_, i) => look('b' + i, 'B ' + (i + 1), 1951 + i, null, 'Bobina B'))
+    await db.putLooks([...reelA, ...reelB])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'A 1' })
+    // Chromium snaps the strip to a mounted frame (scroll-snap-type: x mandatory); the finger moves it a frame at a time.
+    snapToMountedFrames(strip(), PITCH)
+    for (let i = 1; i <= 25; i++) centreOn(i)
+    await waitApplied()
+    expect(cardTitle()).toBe('A 25')
+
+    await pickReel('Bobina B')
+    // The browser reports the jump with a scroll event after the render.
+    fireEvent.scroll(strip())
+    expect(strip().scrollLeft).toBe(0)
+    expect(screen.getByRole('option', { name: 'Originale' })).toHaveAttribute('aria-selected', 'true')
+    expect(cardTitle()).toBe('Originale')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(NO_LOOK.recipe))
+    await waitApplied()
+    expect(cardTitle()).toBe('Originale')
   })
 
   it('starts on the reel remembered by name', async () => {

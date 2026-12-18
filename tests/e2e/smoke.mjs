@@ -5,8 +5,11 @@
 // reloads offline through the service worker and finds the two buttons. When tools/local.json exists it goes on, still
 // offline: imports the real film profiles, the RNI CINEMA looks and the camera profile from their folders (read in
 // place, never copied), opens a sample photo in the sala, moves the strip to the first look, waits for it on the photo
-// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. Any request to a host
-// other than the preview server fails the check: nothing may leave the device.
+// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. Then it adds a
+// second reel of copies of an imported look (in the browser's own storage, under made-up names), rests the strip far
+// along the first reel and picks the second one: the strip must open on "Originale" with the photo back to the
+// original (a jump the strip makes itself was once reported as the user's choice). Any request to a host other than
+// the preview server fails the check: nothing may leave the device.
 //
 // Environment:
 //   RAWCINEMA_E2E_SHOTS=dir  where screenshots and the downloaded JPEG go (default: <os tmp>/rawcinema-e2e; they may
@@ -32,6 +35,12 @@ const DIP_MS = 800
 const LOCAL_JSON = join(ROOT, 'tools', 'local.json')
 const local = existsSync(LOCAL_JSON) ? JSON.parse(readFileSync(LOCAL_JSON, 'utf8')) : null
 const CINEMA_GROUP = "RNI CINEMA · Fotografia d'autore"
+/** The made-up reel the reel-switch step adds, its number of looks, and the frame of the first reel it rests on. */
+const TEST_REEL = 'Bobina di prova'
+const TEST_REEL_LOOKS = 20
+const REST_FRAME = 30
+/** How long the strip rests on a frame before its look goes on the photo (REST_MS in src/ui/sala/Sala.tsx). */
+const REST_MS = 150
 /** The camera's framing of the a6700 sample files, at full size. */
 const FULL_SIZE = [5504, 4128]
 
@@ -105,7 +114,7 @@ async function main() {
   const pageErrors = []
   const foreign = new Set()
   const real = realFiles()
-  const expected = real ? 5 : 3
+  const expected = real ? 6 : 3
   try {
     await mkdir(SHOTS, { recursive: true })
     preview = await startPreview()
@@ -246,6 +255,73 @@ async function main() {
         await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
         await page.getByRole('button', { name: "Apri un'altra foto", exact: true }).waitFor({ state: 'visible' })
         check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
+      })
+
+      await step('reel-switch', async () => {
+        // A second reel: copies of the first stored look under made-up names, written straight into the app's storage.
+        const added = await page.evaluate(
+          async ({ group, count }) => {
+            const database = await new Promise((resolve, reject) => {
+              const request = indexedDB.open('rawcinema')
+              request.onsuccess = () => resolve(request.result)
+              request.onerror = () => reject(request.error)
+            })
+            const store = (mode) => database.transaction('looks', mode).objectStore('looks')
+            const looks = await new Promise((resolve) => (store('readonly').getAll().onsuccess = (e) => resolve(e.target.result)))
+            const model = looks.find((l) => l.profileUuid)
+            const tx = database.transaction('looks', 'readwrite')
+            for (let i = 0; i < count; i++) {
+              tx.objectStore('looks').put({ ...model, id: 'e2e-reel-' + i, title: 'Prova ' + (i + 1), year: 1901 + i, group })
+            }
+            await new Promise((resolve, reject) => {
+              tx.oncomplete = resolve
+              tx.onerror = () => reject(tx.error)
+            })
+            database.close()
+            return looks.length
+          },
+          { group: TEST_REEL, count: TEST_REEL_LOOKS },
+        )
+        check(added > REST_FRAME, `only ${added} looks stored: the first reel is too short to rest on frame ${REST_FRAME}`)
+        await page.reload()
+        await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+        const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
+        await strip.waitFor({ state: 'visible', timeout: 60_000 })
+        await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+        // Moves the strip a frame at a time, as a finger does: a position over frames that are not mounted would snap.
+        const rested = await page.evaluate(async (to) => {
+          const list = document.querySelector('[role="listbox"]')
+          const pitch = parseFloat(list.style.getPropertyValue('--sala-strip-pitch'))
+          for (let i = 1; i <= to; i++) {
+            list.scrollLeft = i * pitch
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))
+          }
+          return Math.round(list.scrollLeft / pitch)
+        }, REST_FRAME)
+        check(rested === REST_FRAME, `the strip rests on frame ${rested}, not ${REST_FRAME}`)
+        await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+        const cardTitle = page.getByRole('region', { name: 'Scheda del look' }).getByRole('heading', { level: 2 })
+        check((await cardTitle.textContent()) !== 'Originale', 'the card shows "Originale" on a look frame')
+
+        await page.locator('footer button[aria-haspopup="dialog"]').click()
+        const sheet = page.getByRole('dialog', { name: 'Bobine' })
+        await sheet.getByRole('button', { name: new RegExp('^' + TEST_REEL) }).click()
+        await sheet.waitFor({ state: 'detached' })
+        // Lets the browser report the jump and the layout settle, then the strip rest.
+        await page.waitForTimeout(REST_MS + 500)
+        await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+        const after = await page.evaluate(() => {
+          const list = document.querySelector('[role="listbox"]')
+          return {
+            selected: list.querySelector('[aria-selected="true"]')?.getAttribute('aria-label'),
+            scrollLeft: list.scrollLeft,
+            card: document.querySelector('section[aria-label="Scheda del look"] h2')?.textContent,
+          }
+        })
+        check(
+          after.selected === 'Originale' && after.scrollLeft < 1 && after.card === 'Originale',
+          `after the reel switch the strip is at ${after.scrollLeft} px on ${after.selected === 'Originale' ? 'Originale' : 'a look'}, the card on ${after.card === 'Originale' ? 'Originale' : 'a look'}`,
+        )
       })
     }
     await context.close()

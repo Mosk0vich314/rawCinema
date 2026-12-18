@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import type { Look } from '../../domain/look/look'
 import { FilmStrip } from './FilmStrip'
+import { snapToMountedFrames } from './strip.testutil'
 
 const WIDTH = 84
 const HEIGHT = 63
@@ -68,10 +69,20 @@ function strip(props: Partial<Parameters<typeof FilmStrip>[0]> = {}) {
   return { ...view, onCentre, all, list: screen.getByRole('listbox', { name: 'Pellicola dei look' }) }
 }
 
+/** The user scrolls the strip: a finger touches it, then the position moves. */
 function scrollTo(list: HTMLElement, left: number) {
+  fireEvent.pointerDown(list)
   list.scrollLeft = left
   fireEvent.scroll(list)
 }
+
+/** The browser moves the strip on its own (snapping, clamping) and reports it: no finger, no key. */
+function browserMoves(list: HTMLElement, left: number) {
+  list.scrollLeft = left
+  fireEvent.scroll(list)
+}
+
+const selected = () => screen.getByRole('option', { selected: true })
 
 describe('FilmStrip', () => {
   it('mounts only the frames within 12 of the centre', () => {
@@ -202,5 +213,61 @@ describe('FilmStrip', () => {
     expect(list.scrollLeft).toBe(22 * PITCH)
     act(() => scrollTo(list, 23 * PITCH))
     expect(list.scrollLeft).toBe(23 * PITCH)
+  })
+  // Seen in headless Chromium: resting on frame 46 of a long reel and picking a reel of 37 frames, the strip landed on
+  // frame 24 and reported it, because the jump to frame 0 was made while the old frames were still mounted.
+  it('opens new frames on the centre and reports nothing, although mandatory snapping moves a position outside the mounted frames', () => {
+    const { list, rerender, all, onCentre } = strip({ frames: reel(80), centre: 46 })
+    snapToMountedFrames(list, PITCH)
+    rerender(<FilmStrip {...all} frames={reel(37)} centre={0} />)
+    // The browser reports the jump with a scroll event after the render.
+    fireEvent.scroll(list)
+    expect(onCentre).not.toHaveBeenCalled()
+    expect(list.scrollLeft).toBe(0)
+    expect(selected()).toHaveAccessibleName('Originale')
+  })
+
+  it('puts back a position the browser moves while new frames settle, reports nothing, and follows the user right after', () => {
+    const { list, rerender, all, onCentre } = strip({ frames: reel(80), centre: 46 })
+    rerender(<FilmStrip {...all} frames={reel(37)} centre={0} />)
+    // The browser re-snaps the position once the frames have changed, to frame 12, and reports it.
+    browserMoves(list, 12 * PITCH)
+    expect(onCentre).not.toHaveBeenCalled()
+    expect(list.scrollLeft).toBe(0)
+    expect(selected()).toHaveAccessibleName('Originale')
+    // The scroll event of the strip's own correction.
+    fireEvent.scroll(list)
+    expect(onCentre).not.toHaveBeenCalled()
+    scrollTo(list, 3 * PITCH)
+    expect(onCentre).toHaveBeenCalledTimes(1)
+    expect(onCentre).toHaveBeenLastCalledWith(3)
+  })
+
+  it('puts a moved position back only once, and leaves the strip to the browser after that', () => {
+    const { list, rerender, all, onCentre } = strip({ frames: reel(80), centre: 46 })
+    rerender(<FilmStrip {...all} frames={reel(37)} centre={0} />)
+    browserMoves(list, 12 * PITCH)
+    expect(list.scrollLeft).toBe(0)
+    browserMoves(list, 12 * PITCH)
+    expect(list.scrollLeft).toBe(12 * PITCH)
+    expect(onCentre).not.toHaveBeenCalled()
+  })
+
+  it('follows a user who scrolls before the scroll event of a jump arrives', () => {
+    const { list, rerender, all, onCentre } = strip({ frames: reel(80), centre: 46 })
+    rerender(<FilmStrip {...all} frames={reel(37)} centre={0} />)
+    scrollTo(list, 2 * PITCH)
+    expect(onCentre).toHaveBeenLastCalledWith(2)
+  })
+
+  it('does not report a position the browser moves after a new frame width', () => {
+    const { list, rerender, all, onCentre } = strip()
+    scrollTo(list, 22 * PITCH)
+    onCentre.mockClear()
+    rerender(<FilmStrip {...all} centre={22} frameWidth={60} />)
+    browserMoves(list, 21 * (60 + 6))
+    expect(onCentre).not.toHaveBeenCalled()
+    expect(list.scrollLeft).toBe(22 * (60 + 6))
+    expect(selected()).toHaveAccessibleName('Look 22')
   })
 })
