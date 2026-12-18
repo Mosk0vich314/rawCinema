@@ -294,19 +294,30 @@
   color: var(--sala-text);
 }
 
-/* Bottom bar: the reel button and "Esporta", side by side. */
+/* Bottom bar: the reel button, which takes the free width, and "Esporta"; above the system's gesture bar. */
 .sala-bottom {
   display: flex;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
   border-top: 1px solid var(--sala-line);
   font-size: 13px;
 }
 
 .sala-bottom > * {
-  flex: 1 1 0;
+  flex: none;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.sala .sala-bottom > :first-child {
+  flex: 1 1 auto;
+  padding: 0 18px;
+  text-align: left;
+}
+
+.sala .sala-bottom > :last-child {
+  padding: 0 24px;
 }
 
 .sala-bottom > * + * {

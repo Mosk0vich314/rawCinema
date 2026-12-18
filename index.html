@@ -10,11 +10,15 @@
     <style>
       /* The sala (src/ui/sala/sala.css) fills the screen; a notice of a new version takes a line above it. */
       *, *::before, *::after { box-sizing: border-box; }
+      /* No pull-to-refresh or overscroll glow: a swipe down would reload the page and lose the open photo. */
+      html, body { overscroll-behavior: none; }
       body { margin: 0; font: 16px/1.4 system-ui, sans-serif; background: #0b0b0c; color: #e8e4dc; overflow-wrap: anywhere; }
       main { display: flex; flex-direction: column; height: 100dvh; }
       .app-update { flex: none; margin: 0; padding: 8px 18px; font-size: 12px; color: #a9a49a; border-bottom: 1px solid #262626; }
       button, select, input[type='file'] { min-height: 44px; max-width: 100%; font-size: 16px; }
       label { display: block; }
+      .app-crash { justify-content: center; gap: 12px; padding: 0 18px; }
+      .app-crash p { margin: 0; }
     </style>
   </head>
   <body>
