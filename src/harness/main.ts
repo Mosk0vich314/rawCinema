@@ -16,6 +16,7 @@ import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domai
 import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
+import { areaResample } from '../engine/thumb/reduce'
 import { EXPORT_TILE, exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
 import { libRawCameraTransform } from '../engine/gl/libRawCamera'
@@ -442,33 +443,6 @@ export interface ThumbnailTimes {
   other?: number
   /** Attributed mode only: whether the maps were built for this look. */
   mapsBuilt?: boolean
-}
-
-/** Area-average resampling of an interleaved image (channels values per pixel) from a source rectangle to w x h. */
-function areaResample(src: ArrayLike<number>, srcWidth: number, channels: number, rect: { left: number; top: number; width: number; height: number }, w: number, h: number): Float32Array {
-  const weights = (n: number, m: number) => {
-    // For each of m outputs: the source indices it covers and their weights (summing to 1).
-    const scale = n / m
-    return Array.from({ length: m }, (_, i) => {
-      const from = i * scale
-      const to = (i + 1) * scale
-      const list: [number, number][] = []
-      for (let s = Math.floor(from); s < Math.min(n, Math.ceil(to)); s++) list.push([s, (Math.min(to, s + 1) - Math.max(from, s)) / scale])
-      return list
-    })
-  }
-  const wx = weights(rect.width, w)
-  const wy = weights(rect.height, h)
-  const rows = new Float32Array(rect.height * w * channels)
-  for (let y = 0; y < rect.height; y++) {
-    const base = ((rect.top + y) * srcWidth + rect.left) * channels
-    for (let x = 0; x < w; x++)
-      for (const [s, k] of wx[x]) for (let c = 0; c < channels; c++) rows[(y * w + x) * channels + c] += k * src[base + s * channels + c]
-  }
-  const out = new Float32Array(w * h * channels)
-  for (let y = 0; y < h; y++)
-    for (const [s, k] of wy[y]) for (let i = 0; i < w * channels; i++) out[y * w * channels + i] += k * rows[s * w * channels + i]
-  return out
 }
 
 /** Thumbnail size of a crop at a long edge in pixels. */
