@@ -26,8 +26,8 @@ export default defineConfig(({ mode }) => ({
         name: 'rawCinema',
         short_name: 'rawCinema',
         description: 'Sviluppo di foto RAW con look cinematografici.',
-        theme_color: '#111111',
-        background_color: '#111111',
+        theme_color: '#0b0b0c',
+        background_color: '#0b0b0c',
         display: 'standalone',
         lang: 'it',
         // Scope/start_url must include the base path on a project Pages site.

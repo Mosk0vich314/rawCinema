@@ -47,7 +47,7 @@ const DNG = syntheticDng({ width: 512, height: 384, black: 512, white: 16383, va
 async function openFile(page, name) {
   await page.getByLabel('File RAW da aprire').setInputFiles({ name, mimeType: 'application/octet-stream', buffer: DNG })
   return Promise.race([
-    page.getByText('Foto: ' + name).waitFor({ timeout: 30_000 }).then(() => 'opened'),
+    page.getByRole('img', { name: 'Foto: ' + name }).waitFor({ timeout: 30_000 }).then(() => 'opened'),
     page.getByRole('alert').waitFor({ timeout: 30_000 }).then(async () => 'alert: ' + (await page.getByRole('alert').innerText())),
   ])
 }

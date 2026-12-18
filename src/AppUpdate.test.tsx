@@ -1,10 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { App } from './App'
 
-// The two panels are replaced by stand-ins whose buttons report what the real ones report.
-vi.mock('./ui/Workbench', () => ({
-  Workbench: ({ onHolding }: { onHolding?: (holding: boolean) => void }) => (
+// The sala and the import panel are replaced by stand-ins whose buttons report what the real ones report.
+vi.mock('./ui/sala/Sala', () => ({
+  Sala: ({ onHolding, importPanel }: { onHolding?: (holding: boolean) => void; importPanel?: ReactNode }) => (
     <div>
+      {importPanel}
       <button type="button" onClick={() => onHolding?.(true)}>
         tiene una foto
       </button>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ImportPanel } from './ui/ImportPanel'
-import { Workbench } from './ui/Workbench'
+import { Sala } from './ui/sala/Sala'
 
 const RELOADING = 'Nuova versione: ricarico…'
 const DEFERRED = "È pronta una nuova versione: si attiverà alla prossima apertura dell'app."
@@ -12,7 +12,7 @@ const DEFERRED = "È pronta una nuova versione: si attiverà alla prossima apert
  * running version keeps every file it needs.
  */
 export function App({ update = null }: { update?: (() => void) | null }) {
-  // Bumped after each import so that the workbench reloads the stored looks.
+  // Bumped after each import so that the sala reloads the stored looks.
   const [libraryVersion, setLibraryVersion] = useState(0)
   const [holdingPhoto, setHoldingPhoto] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -28,10 +28,16 @@ export function App({ update = null }: { update?: (() => void) | null }) {
 
   return (
     <main>
-      <h1>rawCinema</h1>
-      {update && <p role="status">{reloading ? RELOADING : DEFERRED}</p>}
-      <Workbench libraryVersion={libraryVersion} onHolding={setHoldingPhoto} />
-      <ImportPanel onImported={() => setLibraryVersion((v) => v + 1)} onBusy={setImporting} />
+      {update && (
+        <p role="status" className="app-update">
+          {reloading ? RELOADING : DEFERRED}
+        </p>
+      )}
+      <Sala
+        libraryVersion={libraryVersion}
+        onHolding={setHoldingPhoto}
+        importPanel={<ImportPanel onImported={() => setLibraryVersion((v) => v + 1)} onBusy={setImporting} />}
+      />
     </main>
   )
 }

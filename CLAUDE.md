@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Commands and layout (stage 1)
+## Commands and layout (stages 1 and 2)
 
 The web app lives at the repository root. The repository was created on 2026-12-14 to carry `HANDOFF.md`, the record
 of the brainstorming; that session is closed and `HANDOFF.md` is now only a pointer to the spec, the plan and the notes.
@@ -15,7 +15,9 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   with a GPU. `npm run compare` (`tools/compare/run.mjs`) measures renders against the Lightroom reference exports in
   `samples/`; usage and results in `docs/notes/2026-12-fidelity.md`. `npm run e2e` builds, then runs
   `tests/e2e/smoke.mjs`: the production build in headless Chromium on a phone-sized viewport, offline through the
-  service worker, and (when `tools/local.json` exists) a real import, open and export; then `tests/e2e/update.mjs`:
+  service worker, and (when `tools/local.json` exists) a real import, a photo opened in the sala, the strip stopped on
+  the first look until its frame is rendered, a screenshot of the sala (`sala.png`, in the screenshot folder outside
+  the repository) and the export; then `tests/e2e/update.mjs`:
   two builds whose decoder worker differs, served one after the other, check that the open app still opens photos
   after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting version only when no
   photo is open and nothing runs). Neither `test:gpu` nor `e2e`
@@ -27,9 +29,15 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
 - Layout: `src/domain` (pure logic: `crs` XMP and RNI colour-table parsing, `dcp` camera profile, `recipe` slider
   and curve maths, `look`, `compare` colour-difference measures), `src/engine` (rendering; `decode` LibRaw,
   `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
-  lives in `src/engine/tuning.ts`), `src/data` (IndexedDB storage and file import), `src/ui` (the import panel and
-  the bare workbench screen), `src/harness` (entry of the GPU test page). `tests/gpu` and `tests/e2e` hold the
-  browser tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
+  lives in `src/engine/tuning.ts`; `thumb` the strip frames: area-averaged reduced copy of the photo, frame order
+  around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context),
+  `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
+  sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
+  press for the original), `FilmStrip`, `LookCard`, `ReelSheet` and `Readout`), `src/domain/look/reels.ts` (looks
+  grouped into reels), `src/harness` (entry of the GPU test page). `tests/gpu` and `tests/e2e` hold the browser
+  tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
+- The sala remembers the last reel shown by name in `localStorage['rawcinema.reel']`; everything else stays in
+  IndexedDB.
 - Vite `base` is `/rawCinema/`; `libraw-wasm` is excluded from `optimizeDeps` and workers use ES module format.
 - Real files are read only through the git-ignored `tools/local.json` (shape in `tools/local.example.json`: `rniDir`,
   `presetsDir`, `dcpPath`, `samplesDir`; the locations are listed above). Tests that need them skip themselves when it
@@ -138,8 +146,14 @@ to the photo, card below, bottom bar; appearance "Sala buia" (near black, amber 
 reels (look groups) opened from the bottom bar; no per-photo adjustments in this stage. For the later banco di
 sviluppo the user wants every control, each slider themed to its parameter. Design:
 `docs/superpowers/specs/2026-12-18-stage2-sala-design.md` (approved). Plan:
-`docs/superpowers/plans/2026-12-18-stage2-sala.md` (written, not started; it needs Node, and the PC
-EMP-5CG63222CR has none).
+`docs/superpowers/plans/2026-12-18-stage2-sala.md` (it needs Node, and the PC EMP-5CG63222CR has none).
+
+Status (2026-12-18): the first pass of Stage 2 (plan Tasks 1 to 10) is built on branch `stage2-sala`, not merged and
+not pushed: the sala screen has replaced the Stage 1 bare screen, and `npm run e2e` passes with the real files on
+Berserker314. It awaits the phone trial (plan Task 11): the user reads the strip timings off the phone (tap the name
+"rawCinema" at the top) and reports them. `FRAME_CAP = 120` kept frames (`src/engine/thumb/frameQueue.ts`) is
+provisional until that readout; a title-only mode for very large reels is decided then. The working ledger is the
+git-ignored `.superpowers/sdd/2026-12-18-stage2-sala/progress.md`.
 
 ## Open items
 

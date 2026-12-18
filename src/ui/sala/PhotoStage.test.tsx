@@ -40,6 +40,9 @@ function named(name: string): RenderRecipe {
   return r
 }
 
+/** The dip follows the look: each named recipe stands for a look of its own. */
+const key = (r: RenderRecipe) => names.get(r)!
+
 const original = named('original')
 const first = named('first')
 const second = named('second')
@@ -70,25 +73,25 @@ afterEach(() => {
 
 describe('PhotoStage', () => {
   it('mounts the session canvas', () => {
-    render(<PhotoStage session={session} recipe={first} original={original} />)
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     expect(session.canvasRef.current).toBeInstanceOf(HTMLCanvasElement)
   })
 
   it('draws the first recipe without a dip', () => {
-    render(<PhotoStage session={session} recipe={first} original={original} />)
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     expect(calls).toEqual(['draw first'])
     expect(dips()).toHaveLength(0)
   })
 
   it('draws nothing before a photo is open', () => {
-    render(<PhotoStage session={{ ...session, preview: null }} recipe={first} original={original} />)
+    render(<PhotoStage session={{ ...session, preview: null }} recipe={first} dipKey={key(first)} original={original} />)
     expect(session.draw).not.toHaveBeenCalled()
   })
 
   it('dips to a new recipe over a copy of the previous picture and removes the copy after DIP_MS', () => {
-    const { rerender } = render(<PhotoStage session={session} recipe={first} original={original} />)
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     calls = []
-    rerender(<PhotoStage session={session} recipe={second} original={original} />)
+    rerender(<PhotoStage session={session} recipe={second} dipKey={key(second)} original={original} />)
     // The drawing buffer is not preserved, so the previous picture is drawn again and copied in the same task.
     expect(calls).toEqual(['draw first', 'copy', 'draw second'])
     expect(drawImage).toHaveBeenCalledWith(session.canvasRef.current, 0, 0)
@@ -100,11 +103,11 @@ describe('PhotoStage', () => {
   })
 
   it('starts again from the canvas when a recipe arrives during a dip', () => {
-    const { rerender } = render(<PhotoStage session={session} recipe={first} original={original} />)
-    rerender(<PhotoStage session={session} recipe={second} original={original} />)
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    rerender(<PhotoStage session={session} recipe={second} dipKey={key(second)} original={original} />)
     act(() => vi.advanceTimersByTime(DIP_MS / 2))
     calls = []
-    rerender(<PhotoStage session={session} recipe={third} original={original} />)
+    rerender(<PhotoStage session={session} recipe={third} dipKey={key(third)} original={original} />)
     expect(calls).toEqual(['draw second', 'copy', 'draw third'])
     expect(dips()).toHaveLength(1)
     // The first dip's timer no longer removes the new overlay.
@@ -114,26 +117,39 @@ describe('PhotoStage', () => {
     expect(dips()).toHaveLength(0)
   })
 
+  it('draws a new recipe of the same look plainly, without a dip', () => {
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey="look" original={original} />)
+    calls = []
+    // An Intensità change: the same look at another strength.
+    rerender(<PhotoStage session={session} recipe={second} dipKey="look" original={original} />)
+    expect(calls).toEqual(['draw second'])
+    expect(dips()).toHaveLength(0)
+    calls = []
+    rerender(<PhotoStage session={session} recipe={third} dipKey="another look" original={original} />)
+    expect(calls).toEqual(['draw second', 'copy', 'draw third'])
+    expect(dips()).toHaveLength(1)
+  })
+
   it('replaces the picture without a dip when motion is reduced', () => {
     window.matchMedia = vi.fn((query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }) as MediaQueryList)
-    const { rerender } = render(<PhotoStage session={session} recipe={first} original={original} />)
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     calls = []
-    rerender(<PhotoStage session={session} recipe={second} original={original} />)
+    rerender(<PhotoStage session={session} recipe={second} dipKey={key(second)} original={original} />)
     expect(calls).toEqual(['draw second'])
     expect(dips()).toHaveLength(0)
   })
 
   it('draws a new photo without a dip', () => {
-    const { rerender } = render(<PhotoStage session={session} recipe={first} original={original} />)
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     calls = []
     const another = { crop: { left: 0, top: 0, width: 3, height: 4 } } as RawImage
-    rerender(<PhotoStage session={{ ...session, preview: another }} recipe={second} original={original} />)
+    rerender(<PhotoStage session={{ ...session, preview: another }} recipe={second} dipKey={key(second)} original={original} />)
     expect(calls).toEqual(['draw second'])
     expect(dips()).toHaveLength(0)
   })
 
   it('shows the original while the photo is pressed', () => {
-    render(<PhotoStage session={session} recipe={first} original={original} />)
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     const photo = session.canvasRef.current!
     calls = []
     fireEvent.pointerDown(photo)
@@ -146,7 +162,7 @@ describe('PhotoStage', () => {
   })
 
   it('treats a cancelled press as a release', () => {
-    render(<PhotoStage session={session} recipe={first} original={original} />)
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     const photo = session.canvasRef.current!
     calls = []
     fireEvent.pointerDown(photo)
@@ -157,14 +173,32 @@ describe('PhotoStage', () => {
   })
 
   it('draws a recipe that arrived during a press on release, without a dip', () => {
-    const { rerender } = render(<PhotoStage session={session} recipe={first} original={original} />)
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     const photo = session.canvasRef.current!
     fireEvent.pointerDown(photo)
     calls = []
-    rerender(<PhotoStage session={session} recipe={second} original={original} />)
+    rerender(<PhotoStage session={session} recipe={second} dipKey={key(second)} original={original} />)
     expect(calls).toEqual([])
     fireEvent.pointerUp(photo)
     expect(calls).toEqual(['draw second'])
     expect(dips()).toHaveLength(0)
+  })
+
+  it('draws the current recipe again when the graphics context comes back', () => {
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    rerender(<PhotoStage session={session} recipe={second} dipKey={key(first)} original={original} />)
+    const restored = vi.mocked(session.onRestored).mock.calls.at(-1)![0]
+    calls = []
+    act(() => restored())
+    expect(calls).toEqual(['draw second'])
+  })
+
+  it('draws the original again when the graphics context comes back while the photo is pressed', () => {
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    fireEvent.pointerDown(session.canvasRef.current!)
+    const restored = vi.mocked(session.onRestored).mock.calls.at(-1)![0]
+    calls = []
+    act(() => restored())
+    expect(calls).toEqual(['draw original'])
   })
 })

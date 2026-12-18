@@ -2,8 +2,9 @@
  * The sala di proiezione ("Sala buia"): near-black neutral surfaces, one amber accent for small marks, the look's title
  * in a serif face and everything else in the system sans-serif. System fonts only: nothing is fetched at run time.
  *
- * The screen is a column .sala holding, top to bottom: .sala-top, .sala-photo, the strip, .sala-card,
- * .sala-intensity and .sala-bottom. Only the card shrinks, and it scrolls inside itself; nothing else ever scrolls.
+ * The screen is a column .sala holding, top to bottom: .sala-top, the photo, the strip, .sala-scroll (the card with
+ * the status lines above it, or the open button and the import panel while no photo is open), .sala-intensity and
+ * .sala-bottom. Only .sala-scroll shrinks, and it scrolls inside itself; nothing else ever scrolls.
  */
 
 :root {
@@ -31,10 +32,11 @@
   flex: none;
 }
 
-.sala > .sala-card {
+.sala > .sala-scroll {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .sala button {
@@ -74,6 +76,58 @@
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: var(--sala-muted);
+}
+
+/* The name opens the readout: it stays a quiet label, not a button to look at. */
+.sala-top h1 button {
+  letter-spacing: inherit;
+  text-transform: inherit;
+}
+
+/* Status lines of opening and export, and errors, at the top of the card area. */
+.sala-status {
+  margin: 0;
+  padding: 10px 18px 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--sala-muted);
+  overflow-wrap: anywhere;
+}
+
+.sala-status progress {
+  display: block;
+  width: 100%;
+  margin-top: 6px;
+  accent-color: var(--sala-accent);
+}
+
+.sala-alert {
+  color: var(--sala-text);
+}
+
+/* A plain outlined action: "Apri foto" and "Condividi il JPEG". */
+.sala .sala-action {
+  display: block;
+  width: calc(100% - 36px);
+  margin: 10px 18px 0;
+  border: 1px solid #3a3a3a;
+  border-radius: 4px;
+}
+
+/* No photo yet: the open button, then the import panel. */
+.sala-empty {
+  padding-bottom: 12px;
+  font-size: 13px;
+  color: var(--sala-muted);
+}
+
+.sala-empty > section {
+  padding: 12px 18px 0;
+}
+
+.sala-empty input[type='file'] {
+  width: 100%;
+  margin-top: 6px;
 }
 
 /* The photo: whole, at most half the screen high, centred with the background at its sides. */

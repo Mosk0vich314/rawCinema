@@ -14,20 +14,37 @@ export const DIP_MS = 800
 const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
 /**
- * Shows session's canvas. When recipe changes (by identity) after the first draw, the previous picture stays on top
- * and is clipped away from the bottom up in DIP_MS, with a 2 px light line at the moving edge; with
- * prefers-reduced-motion the new picture simply replaces it. While the photo is pressed, original is drawn and the
- * label "Originale" shows; on release, cancel or leave, recipe is drawn again, without a dip.
+ * Shows session's canvas and draws recipe whenever it changes (by identity). When dipKey changes too (a new look, not
+ * the same look at another Intensità) after the first draw, the previous picture stays on top and is clipped away from
+ * the bottom up in DIP_MS, with a 2 px light line at the moving edge; with prefers-reduced-motion, or with the same
+ * dipKey, the new picture simply replaces it. While the photo is pressed, original is drawn and the label "Originale"
+ * shows; on release, cancel or leave, recipe is drawn again, without a dip. When the session's WebGL context comes
+ * back, what should be on screen is drawn again (original while pressed, else recipe).
  */
-export function PhotoStage({ session, recipe, original }: { session: PhotoSession; recipe: RenderRecipe; original: RenderRecipe }) {
+export function PhotoStage({
+  session,
+  recipe,
+  dipKey,
+  original,
+}: {
+  session: PhotoSession
+  recipe: RenderRecipe
+  /** Names what the dip follows (the look); a recipe change under the same key is drawn without a dip. */
+  dipKey: string
+  original: RenderRecipe
+}) {
   const { preview, canvasRef, canvasKey } = session
   /** Holds the overlays of the dip; React renders no children into it. */
   const layerRef = useRef<HTMLDivElement>(null)
-  /** The recipe on the canvas when the photo is not pressed, and the preview it was drawn on. */
-  const drawnRef = useRef<{ preview: RawImage; recipe: RenderRecipe } | null>(null)
+  /** The recipe on the canvas when the photo is not pressed, its dip key, and the preview it was drawn on. */
+  const drawnRef = useRef<{ preview: RawImage; recipe: RenderRecipe; dipKey: string } | null>(null)
   const dipRef = useRef<{ nodes: HTMLElement[]; timer: number } | null>(null)
   const pressedRef = useRef(false)
   const [pressed, setPressed] = useState(false)
+  // A restored context has lost its picture: draw again what should be on screen, with the latest props.
+  const latestRef = useRef({ recipe, original })
+  latestRef.current = { recipe, original }
+  session.onRestored(() => session.draw(pressedRef.current ? latestRef.current.original : latestRef.current.recipe))
 
   function endDip(): void {
     const dip = dipRef.current
@@ -73,14 +90,15 @@ export function PhotoStage({ session, recipe, original }: { session: PhotoSessio
     if (pressedRef.current) return // drawn on release
     const drawn = drawnRef.current
     if (drawn?.preview === preview && drawn.recipe === recipe) return
-    if (drawn?.preview === preview && !reducedMotion()) {
+    if (drawn?.preview === preview && drawn.dipKey !== dipKey && !reducedMotion()) {
       dip(drawn.recipe, recipe)
     } else {
       endDip()
       session.draw(recipe)
     }
-    drawnRef.current = { preview, recipe }
-    // session.draw only reads refs and sets state, so it is not a dependency.
+    drawnRef.current = { preview, recipe, dipKey }
+    // session.draw only reads refs and sets state, so it is not a dependency; dipKey is read with recipe, which
+    // changes whenever it does.
   }, [preview, recipe])
 
   function press(): void {
@@ -97,7 +115,7 @@ export function PhotoStage({ session, recipe, original }: { session: PhotoSessio
     setPressed(false)
     if (!preview) return
     session.draw(recipe)
-    drawnRef.current = { preview, recipe }
+    drawnRef.current = { preview, recipe, dipKey }
   }
 
   const aspect = preview ? preview.crop.width / preview.crop.height : 4 / 3

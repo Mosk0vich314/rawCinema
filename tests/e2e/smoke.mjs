@@ -1,11 +1,12 @@
 // End-to-end smoke check of the production build on a phone viewport (Galaxy S25 Ultra: 412 CSS px wide).
 //
 // Starts `vite preview` on dist/ (run `npm run build` first; `npm run e2e` does both), then in headless Chromium:
-// opens the app, checks the layout fits the phone (no horizontal overflow, controls at least 44 px tall), reloads
-// offline through the service worker and finds the two buttons. When tools/local.json exists it goes on, still
+// opens the app, checks the layout fits the phone (no horizontal overflow or scrolling, controls at least 44 px tall),
+// reloads offline through the service worker and finds the two buttons. When tools/local.json exists it goes on, still
 // offline: imports the real film profiles, the RNI CINEMA looks and the camera profile from their folders (read in
-// place, never copied), opens a sample photo, picks the first look and receives the exported JPEG as a download. Any
-// request to a host other than the preview server fails the check: nothing may leave the device.
+// place, never copied), opens a sample photo in the sala, moves the strip to the first look, waits for it on the photo
+// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. Any request to a host
+// other than the preview server fails the check: nothing may leave the device.
 //
 // Environment:
 //   RAWCINEMA_E2E_SHOTS=dir  where screenshots and the downloaded JPEG go (default: <os tmp>/rawcinema-e2e; they may
@@ -26,6 +27,8 @@ const HOST = `127.0.0.1:${PORT}`
 const APP_URL = `http://${HOST}/rawCinema/`
 const TIMEOUT = 30_000
 const EXPORT_TIMEOUT = 180_000
+/** Length of the dip that reveals a look on the photo (src/ui/sala/PhotoStage.tsx). */
+const DIP_MS = 800
 const LOCAL_JSON = join(ROOT, 'tools', 'local.json')
 const local = existsSync(LOCAL_JSON) ? JSON.parse(readFileSync(LOCAL_JSON, 'utf8')) : null
 const CINEMA_GROUP = "RNI CINEMA · Fotografia d'autore"
@@ -129,7 +132,7 @@ async function main() {
     const page = await context.newPage()
     page.on('pageerror', (e) => pageErrors.push(e.message))
     const openButton = page.getByRole('button', { name: 'Apri foto', exact: true })
-    const exportButton = page.getByRole('button', { name: 'Esporta JPEG', exact: true })
+    const exportButton = page.getByRole('button', { name: 'Esporta', exact: true })
     const buttonsShown = async () => {
       await openButton.waitFor({ state: 'visible' })
       await exportButton.waitFor({ state: 'visible' })
@@ -155,7 +158,7 @@ async function main() {
       await page.goto(APP_URL)
       await page.getByRole('heading', { name: 'rawCinema' }).waitFor({ state: 'visible' })
       await buttonsShown()
-      check(await exportButton.isDisabled(), 'Esporta JPEG is enabled before a photo is open')
+      check(await exportButton.isDisabled(), 'Esporta is enabled before a photo is open')
       const controlled = await page.evaluate(async () => {
         await navigator.serviceWorker.ready
         if (!navigator.serviceWorker.controller) {
@@ -175,6 +178,13 @@ async function main() {
           .filter((c) => c.height < 44),
       }))
       check(layout.overflow <= 0, `the page is ${layout.overflow} px wider than the screen`)
+      const scrolled = await page.evaluate(() => {
+        window.scrollTo(10_000, 0)
+        const x = window.scrollX
+        window.scrollTo(0, 0)
+        return x
+      })
+      check(scrolled === 0, `the page scrolls ${scrolled} px sideways`)
       check(layout.small.length === 0, `controls lower than 44 px: ${JSON.stringify(layout.small)}`)
     })
 
@@ -198,11 +208,34 @@ async function main() {
       await step('export-first-look', async () => {
         const name = real.sample.split(/[\\/]/).pop()
         await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
-        await page.getByText(`Foto: ${name}`).waitFor({ state: 'visible', timeout: 60_000 })
-        const look = page.getByRole('combobox', { name: 'Look' })
-        await look.selectOption({ index: 1 })
-        const title = (await look.locator('option:checked').innerText()).replace(/^\d{4} · /, '')
+        const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
+        await strip.waitFor({ state: 'visible', timeout: 60_000 })
+        const photo = page.getByRole('img', { name: `Foto: ${name}` })
+        await photo.waitFor({ state: 'visible' })
+        await strip.focus()
+        await page.keyboard.press('ArrowRight')
+        const cardTitle = page.getByRole('region', { name: 'Scheda del look' }).getByRole('heading', { level: 2 })
+        await page.waitForFunction(
+          () => {
+            const heading = document.querySelector('section[aria-label="Scheda del look"] h2')
+            return heading !== null && heading.textContent !== 'Originale'
+          },
+          null,
+          { timeout: TIMEOUT },
+        )
+        const title = (await cardTitle.textContent()) ?? ''
+        // The photo shows the card's look once the strip has rested on it (aria-busy turns false).
+        await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+        await page.waitForFunction(
+          () => document.querySelectorAll('[role="listbox"] [role="option"]')[1]?.getAttribute('data-rendered') === 'true',
+          null,
+          { timeout: 60_000 },
+        )
         check(!(await page.getByText('Profilo pellicola mancante').count()), 'the first look reports its film profile missing')
+        await page.waitForTimeout(DIP_MS + 200) // the dip has ended
+        const sala = join(SHOTS, 'sala.png')
+        await page.screenshot({ path: sala })
+        shots.push(sala)
         const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
         const file = join(SHOTS, download.suggestedFilename())
         await download.saveAs(file)
@@ -211,8 +244,8 @@ async function main() {
         const size = jpegSize(await readFile(file))
         check([...size].sort().join('x') === [...FULL_SIZE].sort().join('x'), `the JPEG is ${size.join('x')}, not the full-size framing`)
         await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
-        await openButton.waitFor({ state: 'visible' })
-        check(await exportButton.isEnabled(), 'Esporta JPEG stays disabled after the export')
+        await page.getByRole('button', { name: "Apri un'altra foto", exact: true }).waitFor({ state: 'visible' })
+        check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
       })
     }
     await context.close()

@@ -1,0 +1,598 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { db, type StoredProfile } from '../../data/db'
+import { resetDb } from '../../data/db.testutil'
+import { toFile } from '../../data/files.testutil'
+import { createLookRecipes, NO_LOOK } from '../../data/lookRecipes'
+import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
+import type { Look } from '../../domain/look/look'
+import type { RenderRecipe } from '../../domain/recipe/layer'
+import { scaleRecipe } from '../../domain/recipe/variants'
+import { DecodeError, decodeRaw, type RawImage } from '../../engine/decode/decoder'
+import { exportJpeg } from '../../engine/export/exportJpeg'
+import { ContextLost, createRenderer, RendererUnavailable, type Renderer } from '../../engine/gl/renderer'
+import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
+import { REST_MS, Sala } from './Sala'
+
+vi.mock('../../engine/decode/decoder', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../engine/decode/decoder')>()),
+  decodeRaw: vi.fn(),
+}))
+vi.mock('../../engine/gl/renderer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../engine/gl/renderer')>()),
+  createRenderer: vi.fn(),
+}))
+vi.mock('../../engine/export/exportJpeg', () => ({ exportJpeg: vi.fn() }))
+vi.mock('../../engine/thumb/stripRenderer', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../engine/thumb/stripRenderer')>()),
+  createStripRenderer: vi.fn(),
+}))
+
+const OPEN = 'File RAW da aprire'
+const MISSING = 'Profilo pellicola mancante: il look è reso senza la sua pellicola.'
+const DECODE = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
+const WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
+const MODEL = 'Sony ILCE-6700'
+const NO_CAMERA_AT_ALL = `Manca il profilo Adobe per ${MODEL}: i colori di base sono sbagliati finché non importi il profilo della fotocamera.`
+const LIBRAW_MATRIX = `Manca il profilo Adobe per ${MODEL}: i colori di base usano la matrice generica di LibRaw e sono solo approssimati.`
+const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
+const REEL_KEY = 'rawcinema.reel'
+/** Strip frames are 84 CSS px high and as wide as the framing's aspect (4:3 here), 6 px apart. */
+const FRAME_WIDTH = 112
+const PITCH = FRAME_WIDTH + 6
+
+const image = (): RawImage => ({
+  width: 8,
+  height: 6,
+  data: new Uint16Array(8 * 6 * 3),
+  neutral: [0.5, 1, 0.4],
+  crop: { left: 1, top: 1, width: 4, height: 3 },
+  model: MODEL,
+  lens: '',
+  iso: 100,
+  rgbCam: null,
+})
+
+/** Every look gets its own exposure, so that the recipes of two looks always differ. */
+let exposure = 0
+
+function look(id: string, title: string, year: number | null, profileUuid: string | null = null, group?: string): Look {
+  exposure += 0.25
+  return {
+    id,
+    origin: 'imported',
+    modifiedInApp: false,
+    title,
+    year,
+    cinematographer: '',
+    director: '',
+    description: '',
+    ...(group === undefined ? {} : { group }),
+    profileUuid,
+    profileName: profileUuid ? 'Pellicola' : '',
+    profileAmount: 1,
+    settings: { values: { Exposure2012: exposure }, flags: {}, curves: {} },
+    importedAt: '2026-12-16T00:00:00.000Z',
+    updatedAt: '2026-12-16T00:00:00.000Z',
+  }
+}
+
+const profile = (uuid: string, tableEncoded: string | null): StoredProfile => ({
+  uuid,
+  name: 'Pellicola',
+  group: 'Gruppo',
+  settings: { values: {}, flags: {}, curves: {} },
+  tableEncoded,
+})
+
+const recipeOf = async (l: Look | null): Promise<RenderRecipe> => (await createLookRecipes().get(l)).recipe
+
+const TIMINGS: StripTimings = { firstFrameMs: 123, visibleMs: 456, reelMs: null, frames: 3, frameWidth: 112, frameHeight: 84, contextLosses: 0 }
+
+type FakeStrip = { [K in keyof StripRenderer]: ReturnType<typeof vi.fn> } & {
+  /** What the strip renderer reports frames to. */
+  listener: ((index: number, bitmap: ImageBitmap | null) => void) | null
+}
+
+let renderer: { [K in keyof Renderer]: ReturnType<typeof vi.fn> }
+let strips: FakeStrip[]
+/** What happened to strip renderers and the export, in order. */
+let events: string[]
+
+function fakeStrip(): FakeStrip {
+  const strip: FakeStrip = {
+    listener: null,
+    setPhoto: vi.fn(),
+    setReel: vi.fn(),
+    setCentre: vi.fn(),
+    onFrame: vi.fn((cb) => {
+      strip.listener = cb
+    }),
+    timings: vi.fn(() => TIMINGS),
+    destroy: vi.fn(() => events.push('strip destroy')),
+  }
+  strips.push(strip)
+  events.push('strip create')
+  return strip
+}
+
+beforeEach(async () => {
+  await resetDb()
+  localStorage.clear()
+  events = []
+  strips = []
+  renderer = {
+    setImage: vi.fn(),
+    setCamera: vi.fn(),
+    setRecipe: vi.fn(),
+    render: vi.fn(),
+    readPixels: vi.fn(),
+    isContextLost: vi.fn(() => false),
+    onContextRestored: vi.fn(),
+    destroy: vi.fn(),
+  }
+  vi.mocked(createRenderer)
+    .mockReset()
+    .mockImplementation((canvas) => {
+      // The real renderer needs a mounted canvas from the first photo on.
+      if (!(canvas instanceof HTMLCanvasElement) || !canvas.isConnected) throw new TypeError('createRenderer needs a mounted canvas')
+      return renderer as unknown as Renderer
+    })
+  vi.mocked(createStripRenderer).mockReset().mockImplementation(() => fakeStrip() as unknown as StripRenderer)
+  vi.mocked(decodeRaw).mockReset().mockImplementation(async () => image())
+  vi.mocked(exportJpeg).mockReset().mockImplementation(async () => {
+    events.push('export')
+    return new Blob(['jpeg'], { type: 'image/jpeg' })
+  })
+  // jsdom has no 2D canvas (the dip copies the photo, frames draw their bitmaps) and no Element.scrollTo.
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
+    configurable: true,
+    value(this: HTMLElement, options: ScrollToOptions) {
+      this.scrollLeft = options.left ?? 0
+      this.dispatchEvent(new Event('scroll'))
+    },
+  })
+})
+
+afterEach(() => {
+  // Unmounts while the mocks still stand: effects of the last render may not have run yet, and they make a strip renderer.
+  cleanup()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  delete (HTMLElement.prototype as { scrollTo?: unknown }).scrollTo
+  Reflect.deleteProperty(navigator, 'canShare')
+  Reflect.deleteProperty(navigator, 'share')
+})
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const exportButton = () => screen.getByRole('button', { name: 'Esporta' })
+const openButton = () => screen.getByRole('button', { name: 'Apri foto' })
+const reelButton = () => screen.getByRole('button', { name: /bobina|^Bobina|Altri look/i })
+const strip = () => screen.getByRole('listbox', { name: 'Pellicola dei look' })
+const optionNames = () => within(strip()).getAllByRole('option').map((o) => o.getAttribute('aria-label'))
+const cardTitle = () => within(screen.getByRole('region', { name: 'Scheda del look' })).getByRole('heading').textContent
+const slider = () => screen.getByRole('slider', { name: 'Intensità' })
+const drawn = () => renderer.setRecipe.mock.calls.map(([r]) => r as RenderRecipe)
+
+const photosGiven = () => strips.reduce((n, s) => n + s.setPhoto.mock.calls.length, 0)
+
+/** Opens a photo and waits until the effects of its arrival have run (the photo drawn, the strip renderer told). */
+async function openPhoto(name = 'DSC01985.ARW') {
+  const before = photosGiven()
+  fireEvent.change(screen.getByLabelText(OPEN), { target: { files: [toFile(name, 'raw bytes')] } })
+  await screen.findByRole('img', { name: `Foto: ${name}` })
+  await waitFor(() => expect(photosGiven()).toBeGreaterThan(before))
+}
+
+/** Scrolls the strip until frame index is in the middle. */
+function centreOn(index: number) {
+  const list = strip()
+  list.scrollLeft = index * PITCH
+  fireEvent.scroll(list)
+}
+
+/** Waits until the look in the middle of the strip is the one on the photo. */
+async function waitApplied() {
+  await waitFor(() => expect(screen.getByRole('img', { name: /^Foto: / })).toHaveAttribute('aria-busy', 'false'))
+}
+
+async function pickReel(name: string) {
+  fireEvent.click(reelButton())
+  const sheet = screen.getByRole('dialog', { name: 'Bobine' })
+  fireEvent.click(within(sheet).getByRole('button', { name: new RegExp('^' + name) }))
+}
+
+describe('Sala', () => {
+  it('shows the open button and the import panel until a photo is open, and enables export only with a photo', async () => {
+    render(<Sala importPanel={<p>pannello di importazione</p>} />)
+    expect(screen.getByRole('heading', { name: 'rawCinema' })).toBeInTheDocument()
+    expect(openButton()).toBeEnabled()
+    expect(screen.getByText('pannello di importazione')).toBeInTheDocument()
+    expect(exportButton()).toBeDisabled()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    await openPhoto()
+    expect(screen.queryByText('pannello di importazione')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Apri foto' })).toBeNull()
+    expect(screen.getByRole('button', { name: "Apri un'altra foto" })).toBeEnabled()
+    expect(exportButton()).toBeEnabled()
+  })
+
+  it('puts the looks of the first reel after "Originale", by year then title, corrections left out', async () => {
+    await db.putLooks([look('a', 'Matrix', 1999), look('b', 'Titolo', 1972), look('c', 'Altro', 1972), look('d', 'Senza anno', null, 'p'), look('e', 'Fade +1', null)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Matrix' })
+    // 'Fade +1' names no film profile and has no year: a correction, not a look.
+    expect(optionNames()).toEqual(['Originale', 'Altro', 'Titolo', 'Matrix', 'Senza anno'])
+    expect(reelButton()).toHaveAccessibleName('Altri look')
+    expect(screen.getByRole('option', { name: 'Originale' })).toHaveAttribute('aria-selected', 'true')
+    expect(cardTitle()).toBe('Originale')
+  })
+
+  it('with no looks shows only "Originale", disables the reel button and still exports', async () => {
+    render(<Sala />)
+    await openPhoto()
+    expect(optionNames()).toEqual(['Originale'])
+    expect(screen.getByRole('button', { name: 'Nessuna bobina' })).toBeDisabled()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(exportJpeg).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(NO_LOOK.recipe)
+  })
+
+  it('opens a photo at half size and renders its framing', async () => {
+    render(<Sala />)
+    await openPhoto()
+    expect(decodeRaw).toHaveBeenCalledWith(expect.any(ArrayBuffer), { half: true })
+    expect(renderer.setImage).toHaveBeenCalledWith(expect.objectContaining({ width: 8, height: 6 }))
+    expect(renderer.render).toHaveBeenLastCalledWith(expect.objectContaining({ x: 1, y: 1, width: 4, height: 3 }))
+  })
+
+  it("uses the stored camera profile of the photo's camera and says on the card when there is none", async () => {
+    render(<Sala />)
+    await openPhoto()
+    expect(renderer.setCamera).toHaveBeenLastCalledWith(null)
+    expect(within(screen.getByRole('region', { name: 'Scheda del look' })).getByText(NO_CAMERA_AT_ALL)).toBeInTheDocument()
+
+    await db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes: buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard' })) })
+    await openPhoto('DSC02047.ARW')
+    expect(renderer.setCamera).toHaveBeenLastCalledWith(expect.objectContaining({ cameraToProPhoto: expect.any(Array) }))
+    expect(screen.queryByText(/Manca il profilo Adobe/)).not.toBeInTheDocument()
+  })
+
+  it("falls back to LibRaw's matrix for the camera when no camera profile is stored, and says the colours are approximate", async () => {
+    const rgbCam = [1.7, -0.6, -0.1, -0.2, 1.5, -0.3, 0.05, -0.45, 1.4]
+    vi.mocked(decodeRaw).mockImplementation(async () => ({ ...image(), rgbCam }))
+    render(<Sala />)
+    await openPhoto()
+    expect(renderer.setCamera).toHaveBeenLastCalledWith(expect.objectContaining({ cameraToProPhoto: expect.any(Array), hueSat: new Float32Array(0) }))
+    expect(screen.getByText(LIBRAW_MATRIX)).toBeInTheDocument()
+  })
+
+  it("says that the camera profile's own tone curve is not applied", async () => {
+    const bytes = buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard', 50940: [0, 0, 0.5, 0.6, 1, 1] }))
+    await db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes })
+    render(<Sala />)
+    await openPhoto()
+    expect(screen.getByText(`Il profilo Adobe per ${MODEL} ha una sua curva tonale, che l'app non applica ancora: usa la curva standard di Adobe.`)).toBeInTheDocument()
+  })
+
+  it("says plainly on the card when the look's film profile is missing", async () => {
+    await db.putLooks([look('a', 'Titolo', 1972, 'P1')])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Titolo' })
+    centreOn(1)
+    expect(await within(screen.getByRole('region', { name: 'Scheda del look' })).findByText(MISSING)).toBeInTheDocument()
+  })
+
+  it('shows a readable message for a look whose film profile has a corrupt table and keeps working', async () => {
+    await db.putProfiles([profile('P1', '!!! not a table !!!')])
+    await db.putLooks([look('a', 'Titolo', 1972, 'P1'), look('b', 'Altro', 1980)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Titolo' })
+    centreOn(1)
+    expect(await screen.findByText(/tabella colori del profilo pellicola è illeggibile/)).toBeInTheDocument()
+    centreOn(2)
+    await waitFor(() => expect(screen.queryByText(/illeggibile/)).not.toBeInTheDocument())
+    expect(exportButton()).toBeEnabled()
+  })
+
+  it('shows the decoding failure and keeps the open button usable', async () => {
+    vi.mocked(decodeRaw).mockRejectedValueOnce(new DecodeError('not a RAW file LibRaw can decode'))
+    render(<Sala />)
+    fireEvent.change(screen.getByLabelText(OPEN), { target: { files: [toFile('foto.jpg', 'jpeg')] } })
+    expect(await screen.findByText(DECODE)).toBeInTheDocument()
+    expect(openButton()).toBeEnabled()
+    expect(exportButton()).toBeDisabled()
+    await openPhoto()
+    expect(screen.queryByText(DECODE)).not.toBeInTheDocument()
+  })
+
+  it('says when the browser lacks WebGL2', async () => {
+    vi.mocked(createRenderer).mockImplementation(() => {
+      throw new RendererUnavailable('WebGL2 is not available')
+    })
+    render(<Sala />)
+    fireEvent.change(screen.getByLabelText(OPEN), { target: { files: [toFile('DSC01985.ARW', 'raw')] } })
+    expect(await screen.findByText(WEBGL)).toBeInTheDocument()
+  })
+
+  it('shows the centre frame on the card at once and draws its look only after the strip rests for REST_MS', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno, look('b', 'Due', 1980)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    const expected = await recipeOf(uno)
+    const started = performance.now()
+    centreOn(1)
+    expect(cardTitle()).toBe('Uno')
+    expect(drawn()).not.toContainEqual(expected)
+    await sleep(REST_MS / 2)
+    expect(drawn()).not.toContainEqual(expected)
+    await waitFor(() => expect(drawn()).toContainEqual(expected))
+    expect(performance.now() - started).toBeGreaterThanOrEqual(REST_MS)
+  })
+
+  it('draws only the last of three frames passed over within REST_MS', async () => {
+    const [uno, due, tre] = [look('a', 'Uno', 1970), look('b', 'Due', 1980), look('c', 'Tre', 1990)]
+    await db.putLooks([uno, due, tre, look('d', 'Quattro', 2000)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    const recipes = await Promise.all([uno, due, tre].map(recipeOf))
+    centreOn(1)
+    centreOn(2)
+    centreOn(3)
+    expect(cardTitle()).toBe('Tre')
+    await waitFor(() => expect(drawn()).toContainEqual(recipes[2]))
+    await sleep(REST_MS * 2)
+    expect(drawn()).not.toContainEqual(recipes[0])
+    expect(drawn()).not.toContainEqual(recipes[1])
+    expect(drawn().filter((r) => JSON.stringify(r) === JSON.stringify(recipes[2]))).toHaveLength(1)
+  })
+
+  it('draws the look at half strength with Intensità at 50, without a dip, and exports that recipe', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    const half = scaleRecipe(await recipeOf(uno), 0.5)
+    const before = drawn().length
+    fireEvent.change(slider(), { target: { value: '50' } })
+    // A dip would draw the previous picture again before the new one.
+    expect(drawn().slice(before)).toEqual([half])
+    expect(screen.getByText('50')).toBeInTheDocument()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Uno.jpg')
+    expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(half)
+  })
+
+  it('keeps the look when the picked reel holds it and ends on "Originale" with the base recipe when it does not', async () => {
+    await db.putLooks([look('a', 'Uno', 1970, null, 'Bobina A'), look('b', 'Due', 1980, null, 'Bobina A'), look('c', 'Tre', 1990, null, 'Bobina B')])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Due' })
+    expect(reelButton()).toHaveAccessibleName('Bobina A')
+    centreOn(2)
+    await waitApplied()
+
+    fireEvent.click(reelButton())
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(reelButton())
+
+    await pickReel('Bobina A')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.activeElement).toBe(reelButton())
+    expect(screen.getByRole('option', { name: 'Due' })).toHaveAttribute('aria-selected', 'true')
+
+    await pickReel('Bobina B')
+    expect(reelButton()).toHaveAccessibleName('Bobina B')
+    expect(optionNames()).toEqual(['Originale', 'Tre'])
+    expect(screen.getByRole('option', { name: 'Originale' })).toHaveAttribute('aria-selected', 'true')
+    expect(cardTitle()).toBe('Originale')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(NO_LOOK.recipe))
+    await waitApplied()
+    expect(localStorage.getItem(REEL_KEY)).toBe('Bobina B')
+  })
+
+  it('starts on the reel remembered by name', async () => {
+    localStorage.setItem(REEL_KEY, 'Bobina B')
+    await db.putLooks([look('a', 'Uno', 1970, null, 'Bobina A'), look('c', 'Tre', 1990, null, 'Bobina B')])
+    render(<Sala />)
+    await waitFor(() => expect(reelButton()).toHaveAccessibleName('Bobina B'))
+    await openPhoto()
+    expect(optionNames()).toEqual(['Originale', 'Tre'])
+  })
+
+  it('keeps the look on another photo and sets Intensità back to 100', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno, look('b', 'Due', 1980)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    fireEvent.change(slider(), { target: { value: '30' } })
+    await openPhoto('DSC02047.ARW')
+    expect(slider()).toHaveValue('100')
+    expect(cardTitle()).toBe('Uno')
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+    expect(drawn().at(-1)).toEqual(await recipeOf(uno))
+    // One strip renderer, told the new photo and then the reel again.
+    expect(strips).toHaveLength(1)
+    expect(strips[0].setPhoto).toHaveBeenCalledTimes(2)
+    expect(strips[0].setReel).toHaveBeenCalledTimes(2)
+    expect(strips[0].setReel.mock.invocationCallOrder[1]).toBeGreaterThan(strips[0].setPhoto.mock.invocationCallOrder[1])
+    expect(strips[0].setReel).toHaveBeenLastCalledWith([null, expect.objectContaining({ id: 'a' }), expect.objectContaining({ id: 'b' })], 1, expect.any(Number))
+  })
+
+  it("renders the strip from a reduced copy of the photo, follows the centre and shows each frame's bitmap", async () => {
+    await db.putLooks([look('a', 'Uno', 1970)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    expect(createStripRenderer).toHaveBeenCalledTimes(1)
+    const [s] = strips
+    // jsdom's devicePixelRatio is 1: a frame is 112 x 84 device pixels.
+    expect(s.setPhoto).toHaveBeenCalledWith(expect.objectContaining({ width: 112, height: 84 }), null)
+    expect(s.setReel).toHaveBeenLastCalledWith([null, expect.objectContaining({ id: 'a' })], 0, expect.any(Number))
+    expect(strip().style.getPropertyValue('--sala-strip-frame-w')).toBe('112px')
+    expect(strip().style.getPropertyValue('--sala-strip-frame-h')).toBe('84px')
+    centreOn(1)
+    expect(s.setCentre).toHaveBeenLastCalledWith(1)
+    const bitmap = { width: 112, height: 84, close: vi.fn() } as unknown as ImageBitmap
+    act(() => s.listener!(1, bitmap))
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('data-rendered', 'true')
+    act(() => s.listener!(1, null))
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('data-rendered', 'false')
+  })
+
+  it('destroys the strip renderer and its frames before the full-size export and makes a new one after it', async () => {
+    await db.putLooks([look('a', 'Uno', 1970)])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    act(() => strips[0].listener!(1, { width: 112, height: 84, close: vi.fn() } as unknown as ImageBitmap))
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(events).toEqual(['strip create', 'strip destroy', 'export', 'strip create'])
+    expect(strips[1].setPhoto).toHaveBeenCalledWith(expect.objectContaining({ width: 112, height: 84 }), null)
+    expect(strips[1].setReel).toHaveBeenCalledWith([null, expect.objectContaining({ id: 'a' })], 0, expect.any(Number))
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('data-rendered', 'false')
+  })
+
+  it('destroys the strip renderer when the screen goes away', async () => {
+    const { unmount } = render(<Sala />)
+    await openPhoto()
+    unmount()
+    expect(strips[0].destroy).toHaveBeenCalledTimes(1)
+  })
+
+  it('shows the strip timings when the heading is tapped, and hides them on a second tap', async () => {
+    render(<Sala />)
+    await openPhoto()
+    const heading = screen.getByRole('button', { name: 'rawCinema' })
+    expect(screen.queryByText('Primo fotogramma: 123 ms')).toBeNull()
+    fireEvent.click(heading)
+    expect(screen.getByText('Primo fotogramma: 123 ms')).toBeInTheDocument()
+    expect(screen.getByText('Bobina intera: in corso')).toBeInTheDocument()
+    fireEvent.click(heading)
+    expect(screen.queryByText('Primo fotogramma: 123 ms')).toBeNull()
+  })
+
+  it('reloads the looks after an import', async () => {
+    const { rerender } = render(<Sala libraryVersion={0} />)
+    await openPhoto()
+    expect(optionNames()).toEqual(['Originale'])
+    await db.putLooks([look('a', 'Uno', 1970)])
+    rerender(<Sala libraryVersion={1} />)
+    await screen.findByRole('option', { name: 'Uno' })
+    expect(strips[0].setReel).toHaveBeenLastCalledWith([null, expect.objectContaining({ id: 'a' })], 0, expect.any(Number))
+  })
+
+  it('exports at full size with the applied look and shares the JPEG when the browser can share files', async () => {
+    await db.putLooks([look('a', 'Titolo: Finto', 1972)])
+    const share = vi.fn().mockResolvedValue(undefined)
+    Object.assign(navigator, { canShare: vi.fn(() => true), share })
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Titolo: Finto' })
+    centreOn(1)
+    await waitApplied()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Titolo Finto.jpg')
+    expect(exportJpeg).toHaveBeenCalledWith(expect.any(ArrayBuffer), expect.objectContaining({ layers: [expect.anything()] }), null, expect.anything())
+    expect(share).toHaveBeenCalledTimes(1)
+    const [{ files }] = share.mock.calls[0] as [{ files: File[] }]
+    expect(files.map((f) => [f.name, f.type])).toEqual([['DSC01985-Titolo Finto.jpg', 'image/jpeg']])
+    // The half-size image was released before the export and the preview reopened after it.
+    expect(renderer.destroy).toHaveBeenCalled()
+    expect(decodeRaw).toHaveBeenCalledTimes(2)
+  })
+
+  it('starts one export at a time', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await act(async () => {
+      fireEvent.click(exportButton())
+      fireEvent.click(exportButton())
+    })
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(exportJpeg).toHaveBeenCalledTimes(1)
+    expect(decodeRaw).toHaveBeenCalledTimes(2)
+  })
+
+  it('says in Italian that the export failed when the graphics context is lost, and reopens the preview', async () => {
+    vi.mocked(exportJpeg).mockRejectedValue(new ContextLost('the WebGL context was lost during the export'))
+    render(<Sala />)
+    await openPhoto()
+    await act(async () => fireEvent.click(exportButton()))
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toBe(`Esportazione non riuscita. ${GPU_LOST}`)
+    expect(screen.queryByText(/JPEG pronto/)).toBeNull()
+    expect(decodeRaw).toHaveBeenCalledTimes(2)
+    expect(exportButton()).toBeEnabled()
+    // The strip is rebuilt as after a successful export.
+    expect(strips).toHaveLength(2)
+  })
+
+  it('releases the preview and its graphics context before the full-size decode and rebuilds it on a new canvas', async () => {
+    const order: string[] = []
+    renderer.destroy.mockImplementation(() => order.push('destroy'))
+    vi.mocked(exportJpeg).mockImplementation(async () => {
+      order.push('export')
+      return new Blob(['jpeg'], { type: 'image/jpeg' })
+    })
+    render(<Sala />)
+    await openPhoto()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(order).toEqual(['destroy', 'export'])
+    const canvases = vi.mocked(createRenderer).mock.calls.map(([c]) => c)
+    expect(canvases).toHaveLength(2)
+    // destroy() loses the context, and a canvas whose context is lost cannot hold a new renderer.
+    expect(canvases[1]).not.toBe(canvases[0])
+    expect((canvases[1] as HTMLCanvasElement).isConnected).toBe(true)
+  })
+
+  it('tells the screen while it holds a photo, so that a new version does not reload it away', async () => {
+    const onHolding = vi.fn()
+    render(<Sala onHolding={onHolding} />)
+    expect(onHolding).toHaveBeenLastCalledWith(false)
+    await openPhoto()
+    expect(onHolding).toHaveBeenLastCalledWith(true)
+  })
+
+  it('downloads the JPEG when the browser cannot share files', async () => {
+    const createObjectURL = vi.fn(() => 'blob:jpeg')
+    vi.stubGlobal('URL', Object.assign(URL, { createObjectURL, revokeObjectURL: vi.fn() }))
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<Sala />)
+    await openPhoto()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985.jpg')
+    expect(createObjectURL).toHaveBeenCalledTimes(1)
+    expect(click).toHaveBeenCalledTimes(1)
+    const anchor = click.mock.contexts[0] as HTMLAnchorElement
+    expect(anchor.download).toBe('DSC01985.jpg')
+    expect(anchor.href).toBe('blob:jpeg')
+  })
+
+  it('offers a share button when sharing right after the export is refused for lack of a fresh tap', async () => {
+    const share = vi.fn().mockRejectedValueOnce(new DOMException('no activation', 'NotAllowedError')).mockResolvedValue(undefined)
+    Object.assign(navigator, { canShare: vi.fn(() => true), share })
+    render(<Sala />)
+    await openPhoto()
+    await act(async () => fireEvent.click(exportButton()))
+    const again = await screen.findByRole('button', { name: 'Condividi il JPEG' })
+    await act(async () => fireEvent.click(again))
+    expect(share).toHaveBeenCalledTimes(2)
+  })
+})
