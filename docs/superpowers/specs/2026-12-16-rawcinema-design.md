@@ -189,7 +189,11 @@ otherwise to Downloads. **[call]** Copying the original EXIF data into the expor
 2. **Sala di proiezione**: the photo, the strip of looks rendered on it, the card of the selected look, an "Intensità"
    control, and compare-with-original by holding the photo.
 3. **Banco di sviluppo**: film profile picker (all imported RNI profiles, grouped as RNI groups them), the controls
-   in sections, "save as new look" and "update this look", with the card fields editable.
+   in sections, "save as new look" and "update this look", with the card fields editable. Asked by the user on
+   2026-12-18 **[user]**: the banco exposes the whole set of controls listed under "Controls implemented", not a
+   handful, and each slider is themed to the parameter it changes (for example a cold-to-warm track for temperature,
+   green-to-magenta for tint, dark-to-light for exposure, the band's own colour for each HSL slider), so the track
+   itself says what moving it does. How that is drawn is decided with mockups when the banco is designed.
 4. **Fotogramma**: aspect ratio (original, 16:9, 1.85:1, 2.39:1, and others the builder finds useful), crop or
    letterbox with bars, optional caption, output size, export.
 

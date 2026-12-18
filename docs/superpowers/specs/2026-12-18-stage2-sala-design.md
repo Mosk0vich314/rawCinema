@@ -30,7 +30,9 @@ canvas) and is the first screen with a designed appearance.
 
 - Per-photo adjustments ("Regola": exposure, temperature, tint). The user was shown a small version inside this stage
   (`05-regola.html`, option b) and chose to leave it out (option a). **[user]** It comes with a later stage; whether
-  the banco di sviluppo is built before the Fotogramma stage is decided then.
+  the banco di sviluppo is built before the Fotogramma stage is decided then. The three sliders of that mockup are
+  not the scope of the banco: the user wants the full set of controls there, each slider themed to its parameter
+  (recorded in the parent design, screen 3). **[user]**
 - The cinema export (Fotogramma: wide crops, bars, caption). The bottom bar has "Esporta", the plain export.
 - A "Preferiti" reel fed by a star on the card. Proposed to the user, not answered: left out. **[call]**
 - Applying corrections (RNI toolkit presets) on top of a look, editing the card fields, creating looks.
