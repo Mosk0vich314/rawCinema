@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><title>rawCinema · sala di proiezione · bozzetto 4</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17171a;color:#e8e4dc;font:15px/1.5 system-ui,"Segoe UI",sans-serif;padding:28px 24px 60px}
+h1{font-size:22px;margin:0 0 6px;font-weight:600}
+p.sub{margin:0 0 26px;color:#a9a49a;max-width:880px}
+.row{display:flex;gap:34px;flex-wrap:wrap;align-items:flex-start}
+.col{width:300px}
+.col h2{font-size:16px;margin:0 0 4px}
+.col .how{color:#a9a49a;font-size:13px;min-height:60px;margin:0 0 10px}
+.col ul{padding-left:18px;margin:12px 0 0;font-size:13px;color:#c9c4ba}
+.col li{margin-bottom:5px}
+.ph{width:300px;height:600px;background:#0b0b0c;border-radius:26px;border:2px solid #333;overflow:hidden;display:flex;flex-direction:column;user-select:none}
+.bar{height:34px;flex:none;display:flex;align-items:center;justify-content:center;font-size:11px;letter-spacing:.2em;color:#777}
+.photo{position:relative;width:100%;aspect-ratio:4/3;flex:none;background:linear-gradient(160deg,#6b7f8c,#c9a77a 55%,#3d3a34);overflow:hidden}
+.photo img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none}
+.photo .edge{position:absolute;background:rgba(255,240,205,.9);opacity:0;pointer-events:none}
+.card{padding:14px 18px 6px;flex:1;min-height:0}
+.card .yr{font-size:11px;letter-spacing:.25em;color:#c9a35a}
+.card .ti{font:600 21px/1.2 Georgia,"Times New Roman",serif;margin:2px 0 8px}
+.card .cr{font-size:12px;color:#a9a49a;line-height:1.6}
+.card .cr b{color:#e8e4dc;font-weight:500}
+.film{flex:none;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none;background:#050505;position:relative}
+.film::-webkit-scrollbar{display:none}
+.frames{display:flex;width:max-content;padding:14px 105px;
+ background:
+ repeating-linear-gradient(90deg,transparent 0 6px,#2b2b2b 6px 14px,transparent 14px 18px) top/auto 8px repeat-x,
+ repeating-linear-gradient(90deg,transparent 0 6px,#2b2b2b 6px 14px,transparent 14px 18px) bottom/auto 8px repeat-x;
+ background-position:0 3px,0 calc(100% - 3px)}
+.fr{width:90px;flex:none;scroll-snap-align:center;padding:0 3px;cursor:pointer}
+.fr .th{width:84px;height:63px;overflow:hidden;border-radius:2px;background:linear-gradient(160deg,#6b7f8c,#c9a77a 55%,#3d3a34);opacity:.55;transition:opacity .2s,outline-color .2s;outline:2px solid transparent}
+.fr.on .th{opacity:1;outline-color:#c9a35a}
+.fr img{width:100%;height:100%;object-fit:cover;display:block}
+.fr span{display:block;font-size:9px;color:#888;text-align:center;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gate{position:relative}
+.gate::after{content:"";position:absolute;left:50%;top:0;bottom:0;width:0;border-left:1px dashed rgba(201,163,90,.0)}
+.names{flex:none;display:flex;gap:6px;justify-content:center;padding:10px 0 18px}
+.names i{width:22px;height:3px;border-radius:2px;background:#333}
+.names i.on{background:#c9a35a}
+.hint{font-size:11px;color:#777;text-align:center;padding:0 12px 10px;flex:none}
+.note{margin-top:34px;max-width:960px;color:#a9a49a;font-size:13px;border-top:1px solid #333;padding-top:14px}
+#C .photo{cursor:grab;touch-action:none}
+
+.ph{height:660px}
+.bar{justify-content:space-between;padding:0 14px;letter-spacing:.08em}
+.bar b{color:#c9a35a;font-weight:500;letter-spacing:.04em}
+.card{padding:12px 18px 4px;overflow:hidden}
+.card .ds{font-size:11.5px;color:#8f8a80;margin-top:8px;font-style:italic;line-height:1.45}
+.int{flex:none;display:flex;align-items:center;gap:10px;padding:4px 18px 8px;font-size:11px;color:#a9a49a}
+.int input{flex:1;accent-color:#c9a35a}
+.int output{width:28px;text-align:right;color:#e8e4dc}
+.groups{flex:none;display:flex;gap:6px;padding:6px 12px;overflow-x:auto;scrollbar-width:none}
+.groups span{flex:none;font-size:10.5px;padding:4px 9px;border-radius:20px;border:1px solid #3a3a3a;color:#a9a49a;white-space:nowrap}
+.groups span.on{border-color:#c9a35a;color:#e8e4dc}
+.acts{flex:none;display:flex;border-top:1px solid #262626}
+.acts div{flex:1;text-align:center;font-size:11.5px;padding:11px 0;color:#c9c4ba}
+.acts div+div{border-left:1px solid #262626}
+.photo{cursor:pointer}
+.photo .cmp{position:absolute;left:8px;top:8px;font-size:10px;background:rgba(0,0,0,.55);padding:2px 7px;border-radius:10px;opacity:0}
+.col{width:300px}
+
+.ph{position:relative}
+.reel{flex:none;display:flex;align-items:center;justify-content:space-between;padding:7px 14px 5px;font-size:10.5px;letter-spacing:.12em;color:#c9a35a;text-transform:uppercase;background:#050505;cursor:pointer}
+.reel .ud b{display:inline-block;padding:0 7px;color:#a9a49a;font-weight:400;cursor:pointer}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#141414;border-top:1px solid #333;border-radius:16px 16px 0 0;padding:10px 0 8px;transform:translateY(105%);transition:transform .25s;z-index:5}
+.sheet.open{transform:none}
+.sheet h4{margin:4px 18px 8px;font:600 15px Georgia,serif}
+.sheet div{display:flex;justify-content:space-between;padding:9px 18px;font-size:12.5px;cursor:pointer;color:#c9c4ba}
+.sheet div.on{color:#c9a35a}
+.sheet div span{color:#777;font-size:11px}
+.acts div{cursor:pointer}
+.film{transition:opacity .15s}
+</style></head><body>
+<h1>Sala di proiezione: come si cambia bobina</h1>
+<p class="sub">Dopo l'importazione avrai circa 450 look: i tuoi 36 e quelli di RNI. Una pellicola sola con 450 fotogrammi non si sfoglia, quindi la pellicola mostra una "bobina" (un gruppo di look) alla volta. Qui due modi di cambiarla, nell'aspetto I che hai scelto. I nomi e i numeri delle bobine RNI sono inventati: da questo PC non posso leggere i tuoi file.</p>
+<div class="row">
+ <div class="col"><h2>A · Elenco delle bobine</h2><p class="how">Tocca "Bobina" in basso: sale un elenco con tutte le bobine e quanti look contengono. Ne scegli una e la pellicola si ricarica.</p><div class="ph" id="P1"></div>
+  <ul><li>Vedi tutte le bobine insieme e vai dritto a quella che vuoi.</li><li>Due tocchi ogni volta che cambi.</li></ul></div>
+ <div class="col"><h2>B · Bobine impilate</h2><p class="how">Il nome della bobina sta sopra la pellicola. Scorri la pellicola in verticale (qui: trascina su o giù, oppure usa le frecce) per passare alla bobina vicina; toccando il nome si apre comunque l'elenco.</p><div class="ph" id="P2"></div>
+  <ul><li>Orizzontale cambia look, verticale cambia bobina: tutto con lo stesso pollice.</li><li>Sai sempre in che bobina sei.</li><li>Un gesto in più da imparare, e uno scorrimento storto può cambiare bobina per sbaglio.</li></ul></div>
+</div>
+<p class="note">Proposta a parte, non disegnata: una bobina "Preferiti" in cui finiscono i look che segni con una stella sulla scheda, così i pochi che usi davvero stanno insieme anche se vengono da bobine diverse.</p>
+<script>
+const SRC='https://picsum.photos/seed/rawcinema-street/900/675';
+const G=[
+ {t:'Originale',y:'',c:'none'},
+ {t:'Il conformista',y:1970,f:'Vittorio Storaro',r:'Bernardo Bertolucci',c:'sepia(.35) saturate(1.35) contrast(1.1) hue-rotate(-10deg)'},
+ {t:'The Godfather',y:1972,f:'Gordon Willis',r:'Francis Ford Coppola',c:'sepia(.65) brightness(.82) contrast(1.25) saturate(1.1)'},
+ {t:'Paris, Texas',y:1984,f:'Robby Müller',r:'Wim Wenders',c:'saturate(1.7) contrast(1.05) hue-rotate(8deg)'},
+ {t:'Blade Runner 2049',y:2017,f:'Roger Deakins',r:'Denis Villeneuve',c:'sepia(.55) hue-rotate(-25deg) saturate(1.9) contrast(1.1)'},
+ {t:'Roma',y:2018,f:'Alfonso Cuarón',r:'Alfonso Cuarón',c:'grayscale(1) contrast(1.18)'}];
+const FW=90;
+function build(id,layout){const L=G.map(x=>({...x}));
+ const el=document.getElementById(id);
+ const photo='<div class="photo"><img class="base" src="'+SRC+'" draggable="false"><img class="cur" src="'+SRC+'" draggable="false"><img class="inc" src="'+SRC+'" draggable="false" style="clip-path:inset(100% 0 0 0)"><div class="edge"></div><div class="cmp">Originale</div></div>';
+ const film='<div class="film"><div class="frames">'+L.map((l,i)=>'<div class="fr" data-i="'+i+'"><div class="th"><img src="'+SRC+'" style="filter:'+l.c+'" draggable="false"></div><span>'+l.t+'</span></div>').join('')+'</div></div>';
+ const card='<div class="card"></div>';
+ const int='<div class="int">Intensità<input type="range" min="0" max="100" value="100"><output>100</output></div>';
+ const groups='<div class="groups"><span class="on">RNI CINEMA · Fotografia d\'autore</span><span>Negativo (esempio)</span><span>Diapositiva (esempio)</span><span>Bianco e nero (esempio)</span></div>';
+ el.innerHTML=layout===1
+  ?'<div class="bar"><span>‹ Apri</span><span><b>Regola</b> &nbsp;·&nbsp; <b>Esporta</b></span></div>'+photo+card+int+groups+film
+  :'<div class="bar"><span>‹ Apri</span><span>RAWCINEMA</span></div>'+photo+film+card+int+'<div class="acts"><div>Bobina ▾</div><div>Regola</div><div>Fotogramma</div></div>';
+ const o={el,cur:el.querySelector('.cur'),inc:el.querySelector('.inc'),edge:el.querySelector('.edge'),card:el.querySelector('.card'),film:el.querySelector('.film'),i:0,run:0,k:1};
+ const setCard=i=>{const l=L[i];o.card.innerHTML=l.y?'<div class="yr">'+l.y+'</div><div class="ti">'+l.t+'</div><div class="cr">Fotografia <b>'+l.f+'</b><br>Regia <b>'+l.r+'</b><br>Profilo base <b>RNI (esempio)</b></div><div class="ds">Qui la tua descrizione del look, come l\'hai scritta nel preset.</div>':'<div class="yr">&nbsp;</div><div class="ti">Originale</div><div class="cr">La foto senza alcun look.</div>';
+  el.querySelectorAll('.fr').forEach((f,k)=>f.classList.toggle('on',k===i));};
+ setCard(0);
+ const dip=i=>{if(i===o.i)return;const my=++o.run;o.i=i;o.inc.style.transition='none';o.inc.style.clipPath='inset(100% 0 0 0)';o.inc.style.filter=L[i].c;o.inc.style.opacity=o.k;
+  o.edge.style.cssText='left:0;right:0;height:2px;top:100%;opacity:1;transition:none';o.inc.getBoundingClientRect();
+  o.inc.style.transition='clip-path .8s cubic-bezier(.3,.1,.2,1)';o.inc.style.clipPath='inset(0 0 0 0)';
+  o.edge.style.transition='top .8s cubic-bezier(.3,.1,.2,1),opacity .3s .7s';o.edge.style.top='0%';o.edge.style.opacity='0';
+  setTimeout(()=>{if(my!==o.run)return;o.cur.style.filter=L[i].c;o.inc.style.transition='none';o.inc.style.clipPath='inset(100% 0 0 0)';},850);};
+ let ta;o.film.addEventListener('scroll',()=>{clearTimeout(ta);const i=Math.max(0,Math.min(L.length-1,Math.round(o.film.scrollLeft/FW)));setCard(i);ta=setTimeout(()=>dip(i),160);});
+ o.film.addEventListener('wheel',e=>{if(Math.abs(e.deltaY)>Math.abs(e.deltaX)){o.film.scrollLeft+=e.deltaY;e.preventDefault();}},{passive:false});
+ el.querySelectorAll('.fr').forEach(f=>f.onclick=()=>o.film.scrollTo({left:f.dataset.i*FW,behavior:'smooth'}));
+ let down=null;o.film.addEventListener('pointerdown',e=>{down={x:e.clientX,s:o.film.scrollLeft};});
+ window.addEventListener('pointermove',e=>{if(down&&e.buttons&&e.pointerType==='mouse'){o.film.style.scrollSnapType='none';o.film.scrollLeft=down.s-(e.clientX-down.x);}});
+ window.addEventListener('pointerup',()=>{if(down){down=null;o.film.style.scrollSnapType='';}});
+ const rng=el.querySelector('input'),out=el.querySelector('output');
+ rng.oninput=()=>{o.k=rng.value/100;out.textContent=rng.value;o.cur.style.opacity=o.k;o.inc.style.opacity=o.k;};
+ const ph=el.querySelector('.photo'),cmp=el.querySelector('.cmp');
+ const show=v=>{o.cur.style.opacity=v?0:o.k;o.inc.style.opacity=v?0:o.k;cmp.style.opacity=v?1:0;};
+ ph.addEventListener('pointerdown',()=>show(true));window.addEventListener('pointerup',()=>show(false));
+ el._o=o;el._L=L;el._setCard=setCard;
+}
+build('P1',2);build('P2',2);
+const REELS=[["RNI CINEMA · Fotografia d'autore",36],['Negativo colore (esempio)',120],['Diapositiva (esempio)',90],['Bianco e nero (esempio)',80],['Istantanea (esempio)',60],['Vintage (esempio)',64]];
+const HUE=[0,25,-30,0,60,-60];
+function reels(id,stacked){
+ const el=document.getElementById(id),o=el._o,L=el._L;let r=0;
+ const acts=el.querySelector('.acts');
+ const sheet=document.createElement('div');sheet.className='sheet';el.appendChild(sheet);
+ let label=null;
+ if(stacked){label=document.createElement('div');label.className='reel';label.innerHTML='<span class="rn"></span><span class="ud"><b data-d="-1">▲</b><b data-d="1">▼</b></span>';el.insertBefore(label,o.film);acts.children[0].remove();}
+ const paint=()=>{
+  sheet.innerHTML='<h4>Bobine</h4>'+REELS.map((x,k)=>'<div data-k="'+k+'" class="'+(k===r?'on':'')+'">'+x[0]+'<span>'+x[1]+' look</span></div>').join('');
+  sheet.querySelectorAll('div').forEach(d=>d.onclick=e=>{e.stopPropagation();sheet.classList.remove('open');set(+d.dataset.k);});
+  if(label)label.querySelector('.rn').textContent=(r+1)+'/'+REELS.length+' · '+REELS[r][0];
+  else acts.children[0].textContent=REELS[r][0].split(' · ')[0].replace(' (esempio)','')+' ▾';};
+ const set=k=>{r=(k+REELS.length)%REELS.length;
+  for(let i=1;i<L.length;i++){const g=G[(i-1+r*2)%(G.length-1)+1];
+   if(r===0){Object.assign(L[i],G[i]);}
+   else{L[i].t='Pellicola '+i+' (esempio)';L[i].y='RNI';L[i].f='—';L[i].r='—';L[i].c=(r===3?'grayscale(1) contrast('+(1+i*0.06)+') brightness('+(0.85+i*0.05)+')':g.c+' hue-rotate('+HUE[r]+'deg)');}}
+  o.film.style.opacity=0;setTimeout(()=>{el.querySelectorAll('.fr').forEach((f,i)=>{f.querySelector('img').style.filter=L[i].c;f.querySelector('span').textContent=L[i].t;});
+   o.film.scrollLeft=0;o.run++;o.i=0;o.cur.style.filter='none';o.inc.style.transition='none';o.inc.style.clipPath='inset(100% 0 0 0)';el._setCard(0);o.film.style.opacity=1;},150);
+  paint();};
+ if(stacked){label.querySelectorAll('b').forEach(b=>b.onclick=e=>{e.stopPropagation();set(r+ +b.dataset.d);});label.onclick=()=>sheet.classList.toggle('open');
+  let y0=null;o.film.addEventListener('pointerdown',e=>{y0=e.clientY;});
+  window.addEventListener('pointerup',e=>{if(y0!==null){const dy=e.clientY-y0;y0=null;if(Math.abs(dy)>30)set(r+(dy<0?1:-1));}});}
+ else acts.children[0].onclick=()=>sheet.classList.toggle('open');
+ paint();}
+reels('P1',false);reels('P2',true);
+</script></body></html>
