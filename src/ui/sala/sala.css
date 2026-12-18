@@ -350,5 +350,5 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 9px;
-  color: #888;
+  color: var(--sala-muted);
 }

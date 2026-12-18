@@ -43,16 +43,19 @@ export function FilmStrip({
   // The frame nearest the middle as the scroll position last said (the state follows it, one render later).
   const midRef = useRef(mid)
   const framesRef = useRef<(Look | null)[] | null>(null)
+  const pitchRef = useRef(pitch)
   const onCentreRef = useRef(onCentre)
   onCentreRef.current = onCentre
 
-  // A new reel, or a centre set from outside (not one this strip reported): jump there at once, report nothing.
+  // A new reel, a new frame width, or a centre set from outside (not one this strip reported): jump to the centre
+  // frame at once, report nothing. A new frame width keeps the frame and moves the scroll position with it.
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
     const target = clamp(centre, count)
-    if (framesRef.current !== frames || target !== midRef.current) {
+    if (framesRef.current !== frames || target !== midRef.current || pitchRef.current !== pitch) {
       framesRef.current = frames
+      pitchRef.current = pitch
       midRef.current = target
       setMid(target)
       list.scrollLeft = target * pitch

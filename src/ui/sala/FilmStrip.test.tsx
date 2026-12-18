@@ -183,6 +183,18 @@ describe('FilmStrip', () => {
     expect(onCentre).not.toHaveBeenCalled()
   })
 
+  it('keeps the centre frame in the middle when only the frame width changes', () => {
+    const { list, rerender, all, onCentre } = strip()
+    scrollTo(list, 22 * PITCH)
+    onCentre.mockClear()
+    rerender(<FilmStrip {...all} centre={22} frameWidth={60} />)
+    expect(list.scrollLeft).toBe(22 * (60 + 6))
+    expect(screen.getByRole('option', { name: 'Look 22' })).toHaveAttribute('aria-selected', 'true')
+    // The scroll event the browser fires after the jump finds the same frame in the middle.
+    fireEvent.scroll(list)
+    expect(onCentre).not.toHaveBeenCalled()
+  })
+
   it('does not fight the scroll when the parent follows onCentre', () => {
     const { list, rerender, all } = strip()
     scrollTo(list, 22 * PITCH)
