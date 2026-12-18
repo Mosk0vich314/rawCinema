@@ -258,3 +258,97 @@
 .sala-bottom > * + * {
   border-left: 1px solid var(--sala-line);
 }
+
+/*
+ * The strip: frames between two rows of sprocket holes. The side padding lets the first and last frame reach the
+ * middle; FilmStrip.tsx sets the three --sala-strip-* sizes (CSS pixels) and uses the same 6 px gap between frames.
+ */
+.sala-strip {
+  display: flex;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 16px calc(50% - var(--sala-strip-pitch) / 2) 14px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overflow-anchor: none;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  background-color: var(--sala-strip-bg);
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 6px, #2b2b2b 6px 14px, transparent 14px 18px),
+    repeating-linear-gradient(90deg, transparent 0 6px, #2b2b2b 6px 14px, transparent 14px 18px);
+  background-size: auto 8px;
+  background-repeat: repeat-x;
+  background-position: 0 3px, 0 calc(100% - 3px);
+  /* The holes belong to the film: they scroll with it. */
+  background-attachment: local;
+  touch-action: pan-x;
+}
+
+.sala-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.sala-strip:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: -2px;
+}
+
+.sala-strip > * {
+  flex: none;
+}
+
+.sala-strip-frame {
+  box-sizing: border-box;
+  width: var(--sala-strip-pitch);
+  padding: 0 3px;
+  scroll-snap-align: center;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.sala-strip-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--sala-strip-frame-w);
+  height: var(--sala-strip-frame-h);
+  overflow: hidden;
+  border-radius: 2px;
+  background: #141414;
+  opacity: 0.55;
+  outline: 2px solid transparent;
+  transition: opacity 0.2s, outline-color 0.2s;
+}
+
+.sala-strip-frame[aria-selected='true'] .sala-strip-thumb {
+  opacity: 1;
+  outline-color: var(--sala-accent);
+}
+
+.sala-strip-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A frame still waiting for its bitmap: its title on the dark frame. */
+.sala-strip-waiting {
+  padding: 0 6px;
+  font: 11px/1.25 var(--sala-serif);
+  text-align: center;
+  color: var(--sala-muted);
+  overflow-wrap: anywhere;
+}
+
+.sala-strip-title {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  color: #888;
+}
