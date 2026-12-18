@@ -352,3 +352,106 @@
   font-size: 9px;
   color: var(--sala-muted);
 }
+
+/* The reel sheet: rises from the bottom over a dim backdrop; the list scrolls inside the sheet (libraries hold up to 28 reels). */
+.sala-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  align-items: flex-end;
+  background: rgba(0, 0, 0, 0.6);
+  font-family: var(--sala-sans);
+  color: var(--sala-text);
+}
+
+.sala-sheet {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 70dvh;
+  padding-top: 10px;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-top: 1px solid #333;
+  border-radius: 16px 16px 0 0;
+  background: #141414;
+  animation: sala-sheet-rise 0.25s ease-out;
+}
+
+@keyframes sala-sheet-rise {
+  from {
+    transform: translateY(100%);
+  }
+  to {
+    transform: none;
+  }
+}
+
+.sala-sheet-title {
+  flex: none;
+  margin: 4px 18px 8px;
+  font: 600 15px/1.3 var(--sala-serif);
+}
+
+.sala-sheet-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+
+.sala-sheet-list button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  background: none;
+  color: #c9c4ba;
+  font: 12.5px var(--sala-sans);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sala-sheet-list button[aria-current='true'] {
+  color: var(--sala-accent);
+}
+
+.sala-sheet-list button:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: -2px;
+}
+
+.sala-sheet-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sala-sheet-count {
+  flex: none;
+  font-size: 11px;
+  color: #777;
+}
+
+/* The timing readout: small muted lines of text. */
+.sala-readout {
+  padding: 8px 18px;
+  font-size: 11px;
+  line-height: 1.6;
+  font-variant-numeric: tabular-nums;
+  color: var(--sala-muted);
+}
+
+.sala-readout p {
+  margin: 0;
+}
