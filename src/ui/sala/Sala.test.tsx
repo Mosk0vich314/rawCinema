@@ -378,7 +378,10 @@ describe('Sala', () => {
     await screen.findByRole('option', { name: 'Uno' })
     centreOn(1)
     await waitApplied()
-    const half = scaleRecipe(await recipeOf(uno), 0.5)
+    const full = await recipeOf(uno)
+    // The photo is marked as showing the look one render before the stage draws it: wait for the draw itself.
+    await waitFor(() => expect(drawn()).toContainEqual(full))
+    const half = scaleRecipe(full, 0.5)
     const before = drawn().length
     fireEvent.change(slider(), { target: { value: '50' } })
     // A dip would draw the previous picture again before the new one.
