@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ErrorBoundary } from './ui/ErrorBoundary'
 import { ImportPanel } from './ui/ImportPanel'
 import { Sala } from './ui/sala/Sala'
 
@@ -27,17 +28,19 @@ export function App({ update = null }: { update?: (() => void) | null }) {
   }, [update, idle, reloading])
 
   return (
-    <main>
-      {update && (
-        <p role="status" className="app-update">
-          {reloading ? RELOADING : DEFERRED}
-        </p>
-      )}
-      <Sala
-        libraryVersion={libraryVersion}
-        onHolding={setHoldingPhoto}
-        importPanel={<ImportPanel onImported={() => setLibraryVersion((v) => v + 1)} onBusy={setImporting} />}
-      />
-    </main>
+    <ErrorBoundary>
+      <main>
+        {update && (
+          <p role="status" className="app-update">
+            {reloading ? RELOADING : DEFERRED}
+          </p>
+        )}
+        <Sala
+          libraryVersion={libraryVersion}
+          onHolding={setHoldingPhoto}
+          importPanel={<ImportPanel onImported={() => setLibraryVersion((v) => v + 1)} onBusy={setImporting} />}
+        />
+      </main>
+    </ErrorBoundary>
   )
 }
