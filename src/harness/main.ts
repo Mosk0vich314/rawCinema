@@ -16,7 +16,8 @@ import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domai
 import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
 import { baseCurve } from '../engine/baseCurve'
-import { areaResample } from '../engine/thumb/reduce'
+import { areaResample, frameSize, reduceFraming } from '../engine/thumb/reduce'
+import { createStripRenderer, type StripTimings } from '../engine/thumb/stripRenderer'
 import { EXPORT_TILE, exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
 import { libRawCameraTransform } from '../engine/gl/libRawCamera'
@@ -262,6 +263,9 @@ function recipeOf(spec: {
     baseCurveEnabled: spec.baseCurve ?? true,
   }
 }
+
+/** A render recipe written as plain JSON; see recipeOf. */
+export type RecipeSpec = Parameters<typeof recipeOf>[0]
 
 function fromBase64(b64: string): Uint8Array {
   const binary = atob(b64)
@@ -955,6 +959,49 @@ const harness = {
       })
     } finally {
       renderer.destroy()
+    }
+  },
+
+  /**
+   * The film strip of a synthetic raw file (base64): decoded at half size, its framing reduced to the frame size of
+   * cssHeight at dpr, and rendered by a real strip renderer through each recipe (one frame per recipe, no camera
+   * profile). Returns the half-size framing, each frame's size and RGBA (drawn from its bitmap to a 2D canvas,
+   * base64) and the renderer's timings once the whole reel is done.
+   */
+  async stripFrames(spec: { dng: string; recipes: RecipeSpec[]; cssHeight: number; dpr: number }): Promise<{
+    crop: { width: number; height: number }
+    frames: { width: number; height: number; rgba: string }[]
+    timings: StripTimings
+  }> {
+    const image = await decodeRaw(fromBase64(spec.dng).buffer as ArrayBuffer, { half: true })
+    const [w, h] = frameSize(image.crop, spec.cssHeight, spec.dpr)
+    const looks = spec.recipes.map((_, i) => ({ id: String(i) }) as Look)
+    const strip = createStripRenderer({
+      recipes: { get: async (look) => ({ recipe: recipeOf(spec.recipes[Number(look!.id)]), notes: [] }) },
+    })
+    const bitmaps = new Map<number, ImageBitmap>()
+    strip.onFrame((index, bitmap) => (bitmap ? bitmaps.set(index, bitmap) : bitmaps.delete(index)))
+    try {
+      strip.setPhoto(reduceFraming(image, w, h), null)
+      strip.setReel(looks, 0, looks.length)
+      const started = performance.now()
+      while (strip.timings().reelMs === null) {
+        if (performance.now() - started > 30000) throw new Error('the strip did not finish the reel in 30 s')
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      const frames = looks.map((_, i) => {
+        const bitmap = bitmaps.get(i)
+        if (!bitmap) throw new Error(`frame ${i} was not delivered`)
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height)
+        const context = canvas.getContext('2d', { willReadFrequently: true })
+        if (!context) throw new Error('no 2D canvas')
+        context.drawImage(bitmap, 0, 0)
+        const rgba = context.getImageData(0, 0, bitmap.width, bitmap.height).data
+        return { width: bitmap.width, height: bitmap.height, rgba: toBase64(new Uint8Array(rgba.buffer)) }
+      })
+      return { crop: { width: image.crop.width, height: image.crop.height }, frames, timings: strip.timings() }
+    } finally {
+      strip.destroy()
     }
   },
 
