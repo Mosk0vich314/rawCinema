@@ -6,20 +6,16 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import type { ChangeEvent, CSSProperties } from 'react'
 import { db } from '../data/db'
+import { createLookRecipes, NO_LOOK, type LookRecipe } from '../data/lookRecipes'
 import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
 import { parseDcp } from '../domain/dcp/parseDcp'
 import { groupLooks, type Look } from '../domain/look/look'
-import { buildRecipe, defaultRecipeOptions } from '../domain/recipe/buildRecipe'
-import type { RenderRecipe } from '../domain/recipe/layer'
 import { decodeRaw, type RawImage } from '../engine/decode/decoder'
 import { exportJpeg } from '../engine/export/exportJpeg'
 import { exportFileName } from '../engine/export/tiles'
 import { createRenderer, type Renderer } from '../engine/gl/renderer'
 import { libRawCameraTransform } from '../engine/gl/libRawCamera'
 
-const MISSING_PROFILE = 'Profilo pellicola mancante: il look è reso senza la sua pellicola.'
-const UNSUPPORTED_TABLE = 'La tabella colori del profilo pellicola non è supportata: il look è reso senza la tabella.'
-const CORRUPT_TABLE = 'La tabella colori del profilo pellicola è illeggibile: il look è reso senza la sua pellicola. Reimporta il profilo.'
 const DECODE_FAILED = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
 const NO_WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
@@ -31,28 +27,6 @@ interface Photo {
   camera: CameraTransform | null
   /** Why the camera profile is not used, or null. */
   cameraNote: string | null
-}
-
-interface LookRecipe {
-  recipe: RenderRecipe
-  /** What the user should know about how the look is rendered. */
-  notes: string[]
-}
-
-const NO_LOOK: LookRecipe = { recipe: buildRecipe(null, null).recipe, notes: [] }
-
-/** The recipe of a look with its stored film profile; a profile whose table cannot be read is left out. */
-async function recipeFor(look: Look | null): Promise<LookRecipe> {
-  if (!look) return NO_LOOK
-  const profile = look.profileUuid ? ((await db.getProfile(look.profileUuid)) ?? null) : null
-  try {
-    const built = buildRecipe(look, profile, defaultRecipeOptions)
-    const notes = [built.profileMissing ? MISSING_PROFILE : null, built.tableUnsupported ? UNSUPPORTED_TABLE : null]
-    return { recipe: built.recipe, notes: notes.filter((n): n is string => n !== null) }
-  } catch {
-    // decodeRgbTable throws on a corrupt table text.
-    return { recipe: buildRecipe(look, null, defaultRecipeOptions).recipe, notes: [CORRUPT_TABLE] }
-  }
 }
 
 /**
@@ -106,6 +80,8 @@ export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: 
   const rendererRef = useRef<Renderer | null>(null)
   /** The half-size image on screen; null while the full-size export runs. */
   const previewRef = useRef<RawImage | null>(null)
+  /** Recipes of the looks, forgotten when the library changes: an import can change a film profile under a look. */
+  const [recipes] = useState(createLookRecipes)
   const [looks, setLooks] = useState<Look[]>([])
   const [lookId, setLookId] = useState('')
   const [lookRecipe, setLookRecipe] = useState<LookRecipe>(NO_LOOK)
@@ -121,13 +97,14 @@ export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: 
 
   useEffect(() => {
     let live = true
+    recipes.clear()
     db.getLooks()
       .then((all) => live && setLooks(all))
       .catch((e) => live && setError(messageOf(e)))
     return () => {
       live = false
     }
-  }, [libraryVersion])
+  }, [libraryVersion, recipes])
 
   const look = looks.find((l) => l.id === lookId) ?? null
 
@@ -138,13 +115,14 @@ export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: 
 
   useEffect(() => {
     let live = true
-    recipeFor(look)
+    recipes
+      .get(look)
       .then((r) => live && setLookRecipe(r))
       .catch((e) => live && setError(messageOf(e)))
     return () => {
       live = false
     }
-  }, [look])
+  }, [look, recipes])
 
   /** Renders the camera's framing of the half-size image at the width of the screen. */
   function drawPreview(): void {
@@ -231,7 +209,7 @@ export function Workbench({ libraryVersion = 0, onHolding }: { libraryVersion?: 
     setExported(null)
     setToShare(null)
     try {
-      const { recipe } = await recipeFor(look)
+      const { recipe } = await recipes.get(look)
       // Frees the half-size image, its GPU copy and the preview's WebGL context before the full-size decode, so that
       // two contexts never coexist: memory is the limit on the phone. destroy() loses the context, so the preview is
       // rebuilt afterwards on a fresh canvas.
