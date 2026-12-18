@@ -145,7 +145,11 @@ strip under the photo and the look rising from the bottom when the strip rests (
 to the photo, card below, bottom bar; appearance "Sala buia" (near black, amber accent, serif titles); a list of
 reels (look groups) opened from the bottom bar; no per-photo adjustments in this stage. On 2026-12-18, after the first phone trial, the user chose a
 "wet" dip from the mockup `docs/design/stage2/06-bagno.html` (variant C: rippling surface, bright meniscus, the part
-just out of the bath darker and glossy until it dries), painted by `src/ui/sala/dipPaint.ts`. For the later banco di
+just out of the bath darker and glossy until it dries), painted by `src/ui/sala/dipPaint.ts`. Also on 2026-12-18 the user chose the start screen from
+`docs/design/stage2/07-avvio.html` (variant C, "lo schermo spento": before a photo is open the sala is already there
+with the lights off, a dark screen that opens the picker, an empty strip, the reel in the card's place, "Libreria" in
+the bottom bar; the import panel is the library, three steps with marks, shown by itself while no look is stored).
+For the later banco di
 sviluppo the user wants every control, each slider themed to its parameter. Design:
 `docs/superpowers/specs/2026-12-18-stage2-sala-design.md` (approved). Plan:
 `docs/superpowers/plans/2026-12-18-stage2-sala.md` (it needs Node, and the PC EMP-5CG63222CR has none).

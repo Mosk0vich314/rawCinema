@@ -3,10 +3,28 @@ import type { ChangeEvent } from 'react'
 import { db } from '../data/db'
 import { importFiles } from '../data/importFiles'
 import type { ImportReport } from '../data/importFiles'
+import './library.css'
 
 const LABEL = 'Importa profili, look e profilo fotocamera'
 
+/** One line of the library: what it needs, and what is stored of it once something is. */
+function Step({ index, name, done, stored, missing }: { index: number; name: string; done: boolean; stored: string; missing: string }) {
+  return (
+    <li data-done={done}>
+      <span className="library-mark" aria-hidden="true">
+        {done ? '✓' : index}
+      </span>
+      <span className="library-step">
+        <span className="library-name">{name}</span>
+        <span className="library-detail">{done ? stored : missing}</span>
+      </span>
+    </li>
+  )
+}
+
 /**
+ * The library: what is stored on the device (film profiles, looks, camera profile) as three steps with their marks,
+ * and one button that takes any of the files. Its title is "Prepara la sala" until profiles and looks are both there.
  * onImported: called after each import that completed, so that other parts of the screen reload what is stored.
  * onBusy: told whether an import runs.
  */
@@ -48,26 +66,38 @@ export function ImportPanel({ onImported, onBusy }: { onImported?: () => void; o
     }
   }
 
+  const ready = stored !== null && stored.profiles > 0 && stored.looks > 0
+
   return (
-    <section aria-label="Importazione">
-      <label>
-        {LABEL}
-        {/* No accept filter: Android's picker hides .dcp and .xmp (types it does not know) behind a search when
-            one is set. Files of any other kind are counted as ignored by the import. */}
-        <input type="file" multiple disabled={progress !== null} onChange={onChange} />
+    <section aria-label="Importazione" className="library">
+      <h2 className="library-title">{ready ? 'Libreria' : 'Prepara la sala'}</h2>
+      <p className="library-sub">I file restano su questo dispositivo.</p>
+      {stored && (
+        <ol className="library-steps">
+          <Step index={1} name="Pellicole RNI" done={stored.profiles > 0} stored={`${stored.profiles} profili pellicola`} missing="Lo zip dei profili RNI" />
+          <Step
+            index={2}
+            name="I tuoi look"
+            done={stored.looks > 0}
+            stored={`${stored.looks} look, ${stored.corrections} correzioni`}
+            missing="Lo zip dei preset esportato da Lightroom"
+          />
+          <Step index={3} name="Profilo della fotocamera" done={stored.cameras > 0} stored="Importato" missing="Il file .dcp della fotocamera" />
+        </ol>
+      )}
+      {/* No accept filter: Android's picker hides .dcp and .xmp (types it does not know) behind a search when
+          one is set. Files of any other kind are counted as ignored by the import. */}
+      <label className="library-pick" data-disabled={progress !== null}>
+        <span>Scegli i file</span>
+        <input type="file" multiple aria-label={LABEL} disabled={progress !== null} onChange={onChange} />
       </label>
+      <p className="library-hint">Zip o file singoli, anche tutti insieme.</p>
       {progress && (
         <p role="status">
           Importazione in corso: {progress.done} di {progress.total}
         </p>
       )}
       {failure && <p role="alert">Importazione non riuscita: {failure}</p>}
-      {stored && (
-        <p>
-          In archivio: {stored.profiles} profili pellicola, {stored.looks} look, {stored.corrections} correzioni,{' '}
-          {stored.cameras} profili fotocamera
-        </p>
-      )}
       {report && <p>Ultima importazione</p>}
       {report && (
         <ul>

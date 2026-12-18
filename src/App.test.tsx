@@ -27,10 +27,10 @@ describe('App', () => {
     await db.putLooks([look])
     render(<App />)
     expect(screen.getByRole('heading', { name: 'rawCinema' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Apri foto' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Apri una foto' })).toBeInTheDocument()
     expect(screen.getByLabelText('Importa profili, look e profilo fotocamera')).toBeInTheDocument()
     // Both read IndexedDB after the first render: the reel of the stored look, the totals of the import panel.
     expect(await screen.findByRole('button', { name: 'Altri look' })).toBeEnabled()
-    expect(await screen.findByText(/^In archivio:/)).toBeInTheDocument()
+    expect(await screen.findByText('Pellicole RNI')).toBeInTheDocument()
   })
 })

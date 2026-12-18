@@ -141,11 +141,13 @@ async function main() {
 
     const page = await context.newPage()
     page.on('pageerror', (e) => pageErrors.push(e.message))
-    const openButton = page.getByRole('button', { name: 'Apri foto', exact: true })
+    const openButton = page.getByRole('button', { name: 'Apri una foto', exact: true })
     const exportButton = page.getByRole('button', { name: 'Esporta', exact: true })
+    const libraryButton = page.getByRole('button', { name: 'Libreria', exact: true })
+    // Before a photo is open: the dark screen that opens one, and "Libreria" where "Esporta" will be.
     const buttonsShown = async () => {
       await openButton.waitFor({ state: 'visible' })
-      await exportButton.waitFor({ state: 'visible' })
+      await libraryButton.waitFor({ state: 'visible' })
     }
 
     let n = 0
@@ -168,7 +170,7 @@ async function main() {
       await page.goto(APP_URL)
       await page.getByRole('heading', { name: 'rawCinema' }).waitFor({ state: 'visible' })
       await buttonsShown()
-      check(await exportButton.isDisabled(), 'Esporta is enabled before a photo is open')
+      check((await exportButton.count()) === 0, 'Esporta shows before a photo is open')
       const controlled = await page.evaluate(async () => {
         await navigator.serviceWorker.ready
         if (!navigator.serviceWorker.controller) {

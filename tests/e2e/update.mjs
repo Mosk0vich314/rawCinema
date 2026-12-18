@@ -72,7 +72,7 @@ async function scenario(browser, origin, serve, dirs, name) {
       await page.reload()
       // The notice ("Nuova versione: ricarico…") shows only for the moment before the reload.
       await page.waitForFunction((a) => [...document.scripts].some((s) => /\/assets\/index-/.test(s.src) && s.src !== a), scriptA, { timeout: 20_000 })
-      await page.getByRole('button', { name: 'Apri foto' }).waitFor()
+      await page.getByRole('button', { name: 'Apri una foto' }).waitFor()
       const outcome = await openFile(page, 'uno.dng')
       check(outcome === 'opened', 'idle: after the reload into the new version the photo did not open: ' + outcome)
     } else {

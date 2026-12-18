@@ -53,7 +53,11 @@ function rememberReel(name: string): void {
 
 /**
  * libraryVersion: bumped after each import, reloads the stored looks. onHolding: told whether a photo is open or an
- * export runs, which a reload into a new version would lose. importPanel: shown while no photo is open.
+ * export runs, which a reload into a new version would lose. importPanel: the library, shown while no photo is open
+ * when "Libreria" is pressed, and by itself as long as no look is stored.
+ *
+ * Before a photo is open the screen is the sala with the lights off: where the photo will be, a dark screen that opens
+ * the picker when touched; an empty strip; the reel in the card's place; "Libreria" where "Esporta" will be.
  */
 export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVersion?: number; onHolding?: (holding: boolean) => void; importPanel?: ReactNode }) {
   const intensityId = useId()
@@ -64,6 +68,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /** Recipes of the looks, forgotten when the library changes: an import can change a film profile under a look. */
   const [recipes] = useState(createLookRecipes)
   const [looks, setLooks] = useState<Look[]>([])
+  /** The stored looks have been read at least once: only then does an empty library say that nothing is imported. */
+  const [loaded, setLoaded] = useState(false)
+  const [libraryOpen, setLibraryOpen] = useState(false)
   const [reelIndex, setReelIndex] = useState(-1)
   /** The frame in the middle of the strip; the card shows it at once. */
   const [centre, setCentre] = useState(0)
@@ -125,6 +132,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         const next = reelsOf(all)
         const index = startReel(next, rememberedReel())
         setLooks(all)
+        setLoaded(true)
         setReelIndex(index)
         setCentre(frameOfLook(next[index] ?? null, appliedRef.current?.id ?? null))
       })
@@ -291,6 +299,13 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const cardLookId = cardLook?.id ?? null
   const notes = [...(cardLookId === shown.lookId ? shown.lookRecipe.notes : []), ...(photo?.cameraNote ? [photo.cameraNote] : [])]
   const openPicker = () => inputRef.current?.click()
+  /** With no look stored there is nothing else to show, so the library shows without being asked. */
+  const libraryForced = loaded && reels.length === 0
+  const libraryShown = libraryOpen || libraryForced
+  // Once shown for an empty library it stays open after the import that fills it, so that the import's report is read.
+  useEffect(() => {
+    if (libraryForced) setLibraryOpen(true)
+  }, [libraryForced])
 
   return (
     <div className="sala">
@@ -314,8 +329,25 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={cardLookId !== shown.lookId}>
         <PhotoStage session={session} recipe={stageRecipe} dipKey={shown.lookId ?? ''} original={NO_LOOK.recipe} />
       </div>
-      {photo && (
+      {!photo && (
+        <button type="button" className="sala-screen" aria-label="Apri una foto" disabled={busy !== null} onClick={openPicker}>
+          <span className="sala-screen-plus" aria-hidden="true">
+            +
+          </span>
+          <span className="sala-screen-title">Apri una foto</span>
+          <span className="sala-screen-hint">dalla galleria, in formato ARW</span>
+        </button>
+      )}
+      {photo ? (
         <FilmStrip frames={frames} bitmaps={bitmaps} centre={centre} onCentre={setCentre} frameWidth={frameWidth} frameHeight={FRAME_HEIGHT} />
+      ) : (
+        <div className="sala-strip-empty" aria-hidden="true">
+          <i />
+          <i />
+          <i />
+          <i />
+          <i />
+        </div>
       )}
       <div className="sala-scroll">
         {readoutOpen && <Readout timings={timings} reduceMs={reduceMs} />}
@@ -349,10 +381,17 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
           <LookCard look={cardLook} notes={notes} />
         ) : (
           <div className="sala-empty">
-            <button type="button" className="sala-action" disabled={busy !== null} onClick={openPicker}>
-              Apri foto
-            </button>
-            {importPanel}
+            {reel && !libraryShown && (
+              <section className="sala-card" aria-label="In sala">
+                <p className="sala-card-year">IN SALA</p>
+                <h2 className="sala-card-title">{reel.name}</h2>
+                <p className="sala-empty-note">
+                  {reel.looks.length === 1 ? '1 look pronto' : `${reel.looks.length} look pronti`}. La pellicola si riempie appena apri una foto.
+                </p>
+              </section>
+            )}
+            {/* Kept mounted while hidden: an import that runs goes on, with its progress, when the library is closed. */}
+            <div hidden={!libraryShown}>{importPanel}</div>
           </div>
         )}
       </div>
@@ -374,9 +413,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             'Nessuna bobina'
           )}
         </button>
-        <button type="button" disabled={!photo || busy !== null} onClick={onExport}>
-          Esporta
-        </button>
+        {photo ? (
+          <button type="button" disabled={busy !== null} onClick={onExport}>
+            Esporta
+          </button>
+        ) : (
+          <button type="button" aria-expanded={libraryShown} disabled={libraryForced} onClick={() => setLibraryOpen((open) => !open)}>
+            Libreria
+          </button>
+        )}
       </footer>
       {sheetOpen && reel && <ReelSheet reels={reels} current={reelIndex} onPick={pickReel} onClose={closeSheet} />}
     </div>

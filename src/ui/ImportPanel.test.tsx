@@ -48,12 +48,14 @@ describe('ImportPanel', () => {
 
   it('shows what is stored, adding up across separate imports', async () => {
     render(<ImportPanel />)
-    expect(await screen.findByText('In archivio: 0 profili pellicola, 0 look, 0 correzioni, 0 profili fotocamera')).toBeInTheDocument()
+    expect(await screen.findByText('Lo zip dei profili RNI')).toBeInTheDocument()
     fireEvent.change(screen.getByLabelText(LABEL), { target: { files: [pack()] } })
-    expect(await screen.findByText('In archivio: 2 profili pellicola, 1 look, 0 correzioni, 0 profili fotocamera')).toBeInTheDocument()
+    expect(await screen.findByText('2 profili pellicola')).toBeInTheDocument()
+    expect(screen.getByText('1 look, 0 correzioni')).toBeInTheDocument()
+    expect(screen.getByText('Il file .dcp della fotocamera')).toBeInTheDocument()
     const dcp = toFile('x.dcp', buildDcp(profileTags({ 50708: 'Sony ILCE-6700', 50936: 'Adobe Standard' })))
     fireEvent.change(screen.getByLabelText(LABEL), { target: { files: [dcp] } })
-    expect(await screen.findByText('In archivio: 2 profili pellicola, 1 look, 0 correzioni, 1 profili fotocamera')).toBeInTheDocument()
+    expect(await screen.findByText('Importato')).toBeInTheDocument()
     expect(screen.getByText('Ultima importazione')).toBeInTheDocument()
   })
 

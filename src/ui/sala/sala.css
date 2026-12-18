@@ -3,7 +3,7 @@
  * in a serif face and everything else in the system sans-serif. System fonts only: nothing is fetched at run time.
  *
  * The screen is a column .sala holding, top to bottom: .sala-top, the photo, the strip, .sala-scroll (the card with
- * the status lines above it, or the open button and the import panel while no photo is open), .sala-intensity and
+ * the status lines above it, or the reel and the library while no photo is open), .sala-intensity and
  * .sala-bottom. Only .sala-scroll shrinks, and it scrolls inside itself; nothing else ever scrolls.
  */
 
@@ -105,7 +105,7 @@
   color: var(--sala-text);
 }
 
-/* A plain outlined action: "Apri foto" and "Condividi il JPEG". */
+/* A plain outlined action: "Condividi il JPEG". */
 .sala .sala-action {
   display: block;
   width: calc(100% - 36px);
@@ -114,20 +114,74 @@
   border-radius: 4px;
 }
 
-/* No photo yet: the open button, then the import panel. */
-.sala-empty {
-  padding-bottom: 12px;
-  font-size: 13px;
+/*
+ * No photo yet: the sala with the lights off. The dark screen stands where the photo will be and opens the picker; the
+ * empty strip has the height of the real one (16 + 84 + 15 + 14 px), so nothing moves when the photo arrives.
+ */
+.sala .sala-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  max-height: 50dvh;
+  border-top: 1px solid var(--sala-line);
+  background: radial-gradient(ellipse at 50% 40%, #1d1b17, #0e0d0b 70%);
+}
+
+.sala-screen-plus {
+  width: 54px;
+  height: 54px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--sala-accent);
+  border-radius: 50%;
+  color: var(--sala-accent);
+  font-size: 30px;
+  font-weight: 300;
+  line-height: 49px;
+}
+
+.sala-screen-title {
+  font: 600 19px/1.2 var(--sala-serif);
+}
+
+.sala-screen-hint {
+  font-size: 12px;
   color: var(--sala-muted);
 }
 
-.sala-empty > section {
-  padding: 12px 18px 0;
+.sala-strip-empty {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 129px;
+  padding: 16px 0 29px;
+  overflow: hidden;
+  background-color: var(--sala-strip-bg);
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 6px, #2b2b2b 6px 14px, transparent 14px 18px),
+    repeating-linear-gradient(90deg, transparent 0 6px, #2b2b2b 6px 14px, transparent 14px 18px);
+  background-size: auto 8px;
+  background-repeat: repeat-x;
+  background-position: 0 3px, 0 calc(100% - 3px);
 }
 
-.sala-empty input[type='file'] {
-  width: 100%;
-  margin-top: 6px;
+.sala-strip-empty i {
+  flex: none;
+  width: 112px;
+  height: 84px;
+  border-radius: 2px;
+  background: #101010;
+}
+
+.sala-empty-note {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sala-muted);
 }
 
 /* The photo: whole, at most half the screen high, centred with the background at its sides. */

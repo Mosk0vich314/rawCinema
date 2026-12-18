@@ -1,0 +1,118 @@
+/*
+ * The library panel (ImportPanel), in the colours of the sala (the --sala-* variables of sala/sala.css): a serif title,
+ * three steps with a round mark each, and one outlined button over the real file input.
+ */
+
+.library {
+  padding: 14px 18px 16px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--sala-muted);
+}
+
+.library-title {
+  margin: 0;
+  font: 600 21px/1.2 var(--sala-serif);
+  color: var(--sala-text);
+}
+
+.library-sub {
+  margin: 2px 0 6px;
+  font-size: 12px;
+}
+
+.library-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.library-steps li {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  padding: 11px 0;
+  border-bottom: 1px solid var(--sala-line);
+}
+
+.library-mark {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  box-sizing: border-box;
+  border: 1.5px solid #4a4436;
+  border-radius: 50%;
+  font-size: 13px;
+  line-height: 23px;
+  text-align: center;
+}
+
+.library-steps li[data-done='true'] .library-mark {
+  border-color: var(--sala-accent);
+  background: var(--sala-accent);
+  color: #14110a;
+}
+
+.library-step {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.library-name {
+  font-size: 15px;
+  color: var(--sala-text);
+}
+
+.library-detail {
+  font-size: 12px;
+}
+
+/* The button is the label; the input itself covers it, invisible, so a tap opens the system's picker. */
+.library-pick {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  margin-top: 14px;
+  border: 1px solid #4a4436;
+  border-radius: 4px;
+  color: var(--sala-text);
+  cursor: pointer;
+}
+
+.library-pick[data-disabled='true'] {
+  opacity: 0.4;
+}
+
+.library-pick input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.library-pick:focus-within {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: 2px;
+}
+
+.library-hint {
+  margin: 6px 0 0;
+  font-size: 12px;
+  text-align: center;
+}
+
+.library p[role='status'],
+.library p[role='alert'] {
+  margin: 12px 0 0;
+  color: var(--sala-text);
+}
+
+.library ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}

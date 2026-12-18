@@ -167,7 +167,7 @@ afterEach(() => {
 })
 
 const exportButton = () => screen.getByRole('button', { name: 'Esporta' })
-const openButton = () => screen.getByRole('button', { name: 'Apri foto' })
+const openButton = () => screen.getByRole('button', { name: 'Apri una foto' })
 const reelButton = () => screen.getByRole('button', { name: /bobina|^Bobina|Altri look/i })
 const strip = () => screen.getByRole('listbox', { name: 'Pellicola dei look' })
 const optionNames = () => within(strip()).getAllByRole('option').map((o) => o.getAttribute('aria-label'))
@@ -205,16 +205,41 @@ async function pickReel(name: string) {
 }
 
 describe('Sala', () => {
+  it('shows the library by itself while no look is stored', async () => {
+    render(<Sala importPanel={<p>pannello di importazione</p>} />)
+    const library = screen.getByRole('button', { name: 'Libreria' })
+    await waitFor(() => expect(library).toBeDisabled())
+    expect(screen.getByText('pannello di importazione')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'In sala' })).toBeNull()
+  })
+
+  it('shows the reel in the card place before a photo is open, and the library when asked', async () => {
+    await db.putLooks([look('a', 'Uno', 1970, null, 'Bobina di prova'), look('b', 'Due', 1980, null, 'Bobina di prova')])
+    render(<Sala importPanel={<p>pannello di importazione</p>} />)
+    const card = await screen.findByRole('region', { name: 'In sala' })
+    expect(within(card).getByRole('heading')).toHaveTextContent('Bobina di prova')
+    expect(within(card).getByText(/^2 look pronti\./)).toBeInTheDocument()
+    expect(screen.getByText('pannello di importazione')).not.toBeVisible()
+    const library = screen.getByRole('button', { name: 'Libreria' })
+    expect(library).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(library)
+    expect(library).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByText('pannello di importazione')).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'In sala' })).toBeNull()
+    fireEvent.click(library)
+    expect(screen.getByText('pannello di importazione')).not.toBeVisible()
+  })
+
   it('shows the open button and the import panel until a photo is open, and enables export only with a photo', async () => {
     render(<Sala importPanel={<p>pannello di importazione</p>} />)
     expect(screen.getByRole('heading', { name: 'rawCinema' })).toBeInTheDocument()
     expect(openButton()).toBeEnabled()
     expect(screen.getByText('pannello di importazione')).toBeInTheDocument()
-    expect(exportButton()).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Esporta' })).toBeNull()
     expect(screen.queryByRole('listbox')).toBeNull()
     await openPhoto()
     expect(screen.queryByText('pannello di importazione')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Apri foto' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Apri una foto' })).toBeNull()
     expect(screen.getByRole('button', { name: "Apri un'altra foto" })).toBeEnabled()
     expect(exportButton()).toBeEnabled()
   })
@@ -307,7 +332,7 @@ describe('Sala', () => {
     fireEvent.change(screen.getByLabelText(OPEN), { target: { files: [toFile('foto.jpg', 'jpeg')] } })
     expect(await screen.findByText(DECODE)).toBeInTheDocument()
     expect(openButton()).toBeEnabled()
-    expect(exportButton()).toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Esporta' })).toBeNull()
     await openPhoto()
     expect(screen.queryByText(DECODE)).not.toBeInTheDocument()
   })
