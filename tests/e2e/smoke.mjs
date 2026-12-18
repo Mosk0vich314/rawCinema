@@ -32,6 +32,7 @@ const TIMEOUT = 30_000
 const EXPORT_TIMEOUT = 180_000
 /** Length of the dip that reveals a look on the photo (src/ui/sala/PhotoStage.tsx). */
 const DIP_MS = 800
+const DRY_MS = 500
 const LOCAL_JSON = join(ROOT, 'tools', 'local.json')
 const local = existsSync(LOCAL_JSON) ? JSON.parse(readFileSync(LOCAL_JSON, 'utf8')) : null
 const CINEMA_GROUP = "RNI CINEMA · Fotografia d'autore"
@@ -241,7 +242,7 @@ async function main() {
           { timeout: 60_000 },
         )
         check(!(await page.getByText('Profilo pellicola mancante').count()), 'the first look reports its film profile missing')
-        await page.waitForTimeout(DIP_MS + 200) // the dip has ended
+        await page.waitForTimeout(DIP_MS + DRY_MS + 200) // the dip has ended and dried
         const sala = join(SHOTS, 'sala.png')
         await page.screenshot({ path: sala })
         shots.push(sala)

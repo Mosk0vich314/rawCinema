@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { contextStub } from './canvas.testutil'
 import { db, type StoredProfile } from '../../data/db'
 import { resetDb } from '../../data/db.testutil'
 import { toFile } from '../../data/files.testutil'
@@ -145,7 +146,7 @@ beforeEach(async () => {
     return new Blob(['jpeg'], { type: 'image/jpeg' })
   })
   // jsdom has no 2D canvas (the dip copies the photo, frames draw their bitmaps) and no Element.scrollTo.
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() } as unknown as CanvasRenderingContext2D)
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(contextStub(vi.fn()))
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
     configurable: true,
     value(this: HTMLElement, options: ScrollToOptions) {

@@ -6,18 +6,18 @@ import type { CSSProperties } from 'react'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import type { RawImage } from '../../engine/decode/decoder'
 import type { PhotoSession } from './usePhotoSession'
+import { DIP_MS, DRY_MS, paintDip } from './dipPaint'
 import './sala.css'
 
-/** Length of the dip, in ms. */
-export const DIP_MS = 800
+export { DIP_MS, DRY_MS }
 
 const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
 
 /**
  * Shows session's canvas and draws recipe whenever it changes (by identity). When dipKey changes too (a new look, not
- * the same look at another Intensità) after the first draw, the previous picture stays on top and is clipped away from
- * the bottom up in DIP_MS, with a 2 px light line at the moving edge; with prefers-reduced-motion, or with the same
- * dipKey, the new picture simply replaces it. While the photo is pressed, original is drawn and the label "Originale"
+ * the same look at another Intensità) after the first draw, the previous picture stays on top while a rippling
+ * liquid surface rises over it in DIP_MS, and the new picture stays wet for DRY_MS more (paintDip); with
+ * prefers-reduced-motion, or with the same dipKey, the new picture simply replaces it. While the photo is pressed, original is drawn and the label "Originale"
  * shows; on release, cancel or leave, recipe is drawn again, without a dip. When the session's WebGL context comes
  * back, what should be on screen is drawn again (original while pressed, else recipe).
  */
@@ -38,7 +38,7 @@ export function PhotoStage({
   const layerRef = useRef<HTMLDivElement>(null)
   /** The recipe on the canvas when the photo is not pressed, its dip key, and the preview it was drawn on. */
   const drawnRef = useRef<{ preview: RawImage; recipe: RenderRecipe; dipKey: string } | null>(null)
-  const dipRef = useRef<{ nodes: HTMLElement[]; timer: number } | null>(null)
+  const dipRef = useRef<{ node: HTMLElement; timer: number; frame: number } | null>(null)
   const pressedRef = useRef(false)
   const [pressed, setPressed] = useState(false)
   // A restored context has lost its picture: draw again what should be on screen, with the latest props.
@@ -50,11 +50,12 @@ export function PhotoStage({
     const dip = dipRef.current
     if (!dip) return
     clearTimeout(dip.timer)
-    for (const node of dip.nodes) node.remove()
+    cancelAnimationFrame(dip.frame)
+    dip.node.remove()
     dipRef.current = null
   }
 
-  /** Lays a copy of the previous picture over the canvas, draws next underneath and clips the copy away. */
+  /** Keeps a copy of the previous picture, draws next on the canvas and paints the dip on an overlay, frame by frame. */
   function dip(previous: RenderRecipe, next: RenderRecipe): void {
     endDip()
     const canvas = canvasRef.current
@@ -67,16 +68,26 @@ export function PhotoStage({
     // it: the previous picture is drawn again and copied in the same task, with nothing awaited in between.
     session.draw(previous)
     const copy = document.createElement('canvas')
-    copy.className = 'sala-dip'
-    copy.width = canvas.width
-    copy.height = canvas.height
+    const overlay = document.createElement('canvas')
+    overlay.className = 'sala-dip'
+    for (const c of [copy, overlay]) {
+      c.width = canvas.width
+      c.height = canvas.height
+    }
     copy.getContext('2d')?.drawImage(canvas, 0, 0)
     session.draw(next)
-    const edge = document.createElement('div')
-    edge.className = 'sala-dip-edge'
-    for (const node of [copy, edge]) node.style.animationDuration = `${DIP_MS}ms`
-    layer.append(copy, edge)
-    dipRef.current = { nodes: [copy, edge], timer: window.setTimeout(endDip, DIP_MS) }
+    const context = overlay.getContext('2d')
+    // The first frame is painted before the browser shows the new picture, so the previous one never blinks away.
+    if (context) paintDip(context, copy, 0)
+    layer.append(overlay)
+    const start = performance.now()
+    const current = { node: overlay, timer: window.setTimeout(endDip, DIP_MS + DRY_MS), frame: 0 }
+    const paint = (): void => {
+      if (context) paintDip(context, copy, performance.now() - start)
+      current.frame = requestAnimationFrame(paint)
+    }
+    current.frame = requestAnimationFrame(paint)
+    dipRef.current = current
   }
 
   useEffect(() => endDip, [])

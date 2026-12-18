@@ -143,7 +143,9 @@ the spec (Sala di proiezione, Fotogramma, Banco di sviluppo) each get their own 
 The sala di proiezione was designed with the user through mockups (`docs/design/stage2/`). User's choices: a film
 strip under the photo and the look rising from the bottom when the strip rests ("bagno di sviluppo"); strip attached
 to the photo, card below, bottom bar; appearance "Sala buia" (near black, amber accent, serif titles); a list of
-reels (look groups) opened from the bottom bar; no per-photo adjustments in this stage. For the later banco di
+reels (look groups) opened from the bottom bar; no per-photo adjustments in this stage. On 2026-12-18, after the first phone trial, the user chose a
+"wet" dip from the mockup `docs/design/stage2/06-bagno.html` (variant C: rippling surface, bright meniscus, the part
+just out of the bath darker and glossy until it dries), painted by `src/ui/sala/dipPaint.ts`. For the later banco di
 sviluppo the user wants every control, each slider themed to its parameter. Design:
 `docs/superpowers/specs/2026-12-18-stage2-sala-design.md` (approved). Plan:
 `docs/superpowers/plans/2026-12-18-stage2-sala.md` (it needs Node, and the PC EMP-5CG63222CR has none).

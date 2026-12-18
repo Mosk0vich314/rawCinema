@@ -2,7 +2,8 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import { NO_LOOK } from '../../data/lookRecipes'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import type { RawImage } from '../../engine/decode/decoder'
-import { DIP_MS, PhotoStage } from './PhotoStage'
+import { contextStub } from './canvas.testutil'
+import { DIP_MS, DRY_MS, PhotoStage } from './PhotoStage'
 import type { PhotoSession } from './usePhotoSession'
 
 // Distinct recipes by identity: the stage compares them with ===.
@@ -60,7 +61,7 @@ beforeEach(() => {
   drawImage = vi.fn(() => calls.push('copy'))
   // jsdom has no 2D canvas: the copy of the photo goes to a stub.
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation(
-    () => ({ drawImage }) as unknown as CanvasRenderingContext2D,
+    () => contextStub(drawImage),
   )
 })
 
@@ -88,15 +89,16 @@ describe('PhotoStage', () => {
     expect(session.draw).not.toHaveBeenCalled()
   })
 
-  it('dips to a new recipe over a copy of the previous picture and removes the copy after DIP_MS', () => {
+  it('dips to a new recipe over a copy of the previous picture and removes the overlay once it has dried', () => {
     const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     calls = []
     rerender(<PhotoStage session={session} recipe={second} dipKey={key(second)} original={original} />)
     // The drawing buffer is not preserved, so the previous picture is drawn again and copied in the same task.
-    expect(calls).toEqual(['draw first', 'copy', 'draw second'])
+    // The overlay's first frame, with the copy on it, is painted in that task too.
+    expect(calls).toEqual(['draw first', 'copy', 'draw second', 'copy'])
     expect(drawImage).toHaveBeenCalledWith(session.canvasRef.current, 0, 0)
     expect(dips()).toHaveLength(1)
-    act(() => vi.advanceTimersByTime(DIP_MS - 1))
+    act(() => vi.advanceTimersByTime(DIP_MS + DRY_MS - 1))
     expect(dips()).toHaveLength(1)
     act(() => vi.advanceTimersByTime(1))
     expect(dips()).toHaveLength(0)
@@ -108,10 +110,10 @@ describe('PhotoStage', () => {
     act(() => vi.advanceTimersByTime(DIP_MS / 2))
     calls = []
     rerender(<PhotoStage session={session} recipe={third} dipKey={key(third)} original={original} />)
-    expect(calls).toEqual(['draw second', 'copy', 'draw third'])
+    expect(calls).toEqual(['draw second', 'copy', 'draw third', 'copy'])
     expect(dips()).toHaveLength(1)
     // The first dip's timer no longer removes the new overlay.
-    act(() => vi.advanceTimersByTime(DIP_MS / 2))
+    act(() => vi.advanceTimersByTime(DIP_MS / 2 + DRY_MS))
     expect(dips()).toHaveLength(1)
     act(() => vi.advanceTimersByTime(DIP_MS / 2))
     expect(dips()).toHaveLength(0)
@@ -126,7 +128,7 @@ describe('PhotoStage', () => {
     expect(dips()).toHaveLength(0)
     calls = []
     rerender(<PhotoStage session={session} recipe={third} dipKey="another look" original={original} />)
-    expect(calls).toEqual(['draw second', 'copy', 'draw third'])
+    expect(calls).toEqual(['draw second', 'copy', 'draw third', 'copy'])
     expect(dips()).toHaveLength(1)
   })
 

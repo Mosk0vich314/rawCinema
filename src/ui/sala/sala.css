@@ -167,44 +167,6 @@
   pointer-events: none;
 }
 
-/* The dip: the copy of the previous picture is clipped away from the bottom up; its duration is set inline (DIP_MS). */
-.sala-dip {
-  animation-name: sala-dip;
-  animation-timing-function: cubic-bezier(0.3, 0.1, 0.2, 1);
-  animation-fill-mode: both;
-}
-
-@keyframes sala-dip {
-  from {
-    clip-path: inset(0 0 0 0);
-  }
-  to {
-    clip-path: inset(0 0 100% 0);
-  }
-}
-
-/* The light line at the moving edge: the top border of a box as tall as the photo, sliding up with the clip. */
-.sala-dip-edge {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  height: 100%;
-  border-top: 2px solid rgba(255, 240, 205, 0.9);
-  animation-name: sala-dip-edge;
-  animation-timing-function: cubic-bezier(0.3, 0.1, 0.2, 1);
-  animation-fill-mode: both;
-}
-
-@keyframes sala-dip-edge {
-  from {
-    transform: translateY(0);
-  }
-  to {
-    transform: translateY(-100%);
-  }
-}
-
 .sala-compare {
   position: absolute;
   left: 8px;
