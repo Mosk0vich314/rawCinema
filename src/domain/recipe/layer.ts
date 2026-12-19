@@ -53,23 +53,32 @@ const HSL_CHANNELS = ['HueAdjustment', 'SaturationAdjustment', 'LuminanceAdjustm
 /** Entries per curve in curveLut, which holds four curves. */
 export const CURVE_SIZE = 256
 
-/** Maps the crs settings onto a layer; missing values are neutral (Adobe's defaults for shape values). */
-export function layerFromSettings(s: LookSettings): LayerParams {
+/**
+ * The master curve of a look as CURVE_SIZE entries (outputs 0..1): the point curve with the parametric curve composed
+ * in. layerFromSettings puts it first in curveLut; the banco draws it.
+ */
+export function masterCurveLut(s: LookSettings): Float32Array {
   const raw = (key: string, fallback = 0) => s.values[key] ?? fallback
-  const pct = (key: string, fallback = 0) => raw(key, fallback) / 100
-
   const regions = { shadows: raw('ParametricShadows'), darks: raw('ParametricDarks'), lights: raw('ParametricLights'), highlights: raw('ParametricHighlights') }
+  const master = pointCurveLut(s.curves.master, CURVE_SIZE)
+  // Assumption to verify against Lightroom (Task 11): the parametric curve is applied before the point curve.
+  if (!Object.values(regions).some((v) => v !== 0)) return master
   const parametric = parametricCurveLut({
     ...regions,
     shadowSplit: raw('ParametricShadowSplit', 25),
     midtoneSplit: raw('ParametricMidtoneSplit', 50),
     highlightSplit: raw('ParametricHighlightSplit', 75),
   }, CURVE_SIZE)
-  const master = pointCurveLut(s.curves.master, CURVE_SIZE)
+  return compose(master, parametric)
+}
+
+/** Maps the crs settings onto a layer; missing values are neutral (Adobe's defaults for shape values). */
+export function layerFromSettings(s: LookSettings): LayerParams {
+  const raw = (key: string, fallback = 0) => s.values[key] ?? fallback
+  const pct = (key: string, fallback = 0) => raw(key, fallback) / 100
+
   const curveLut = new Float32Array(CURVE_SIZE * 4)
-  // Assumption to verify against Lightroom (Task 11): the parametric curve is applied before the point curve.
-  const hasParametric = Object.values(regions).some((v) => v !== 0)
-  curveLut.set(hasParametric ? compose(master, parametric) : master, 0)
+  curveLut.set(masterCurveLut(s), 0)
   curveLut.set(pointCurveLut(s.curves.red, CURVE_SIZE), CURVE_SIZE)
   curveLut.set(pointCurveLut(s.curves.green, CURVE_SIZE), CURVE_SIZE * 2)
   curveLut.set(pointCurveLut(s.curves.blue, CURVE_SIZE), CURVE_SIZE * 3)

@@ -250,10 +250,20 @@ describe('Banco', () => {
   })
 
   describe('tabs', () => {
-    it('leaves the sections of Tasks 9 and 10 with an empty panel for now', () => {
+    it('leaves the section of Task 10 with an empty panel for now', () => {
+      setup()
+      fireEvent.click(screen.getByRole('tab', { name: 'Pellicola' }))
+      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement()
+    })
+
+    it('mounts the panels of Bande, Curve and Viraggio', () => {
       setup()
       fireEvent.click(screen.getByRole('tab', { name: 'Bande' }))
-      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement()
+      expect(within(screen.getByRole('tabpanel')).getByRole('radiogroup', { name: 'Bande di colore' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('tab', { name: 'Curve' }))
+      expect(within(screen.getByRole('tabpanel')).getByRole('img', { name: 'Curva del look' })).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('tab', { name: 'Viraggio' }))
+      expect(within(screen.getByRole('tabpanel')).getByRole('radiogroup', { name: 'Zone del viraggio' })).toBeInTheDocument()
     })
 
     it('remembers the section last shown for the session', () => {

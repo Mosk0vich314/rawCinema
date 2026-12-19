@@ -1,6 +1,6 @@
 import type { LookSettings } from '../look/look'
 import { pointCurveLut } from './curves'
-import { layerFromSettings, neutralLayer, scaleLayer, type LayerParams } from './layer'
+import { layerFromSettings, masterCurveLut, neutralLayer, scaleLayer, type LayerParams } from './layer'
 
 const settings = (values: Record<string, number> = {}, flags: Record<string, boolean> = {}, curves: LookSettings['curves'] = {}): LookSettings => ({
   values,
@@ -101,6 +101,21 @@ describe('layerFromSettings', () => {
 
     const lifted = layerFromSettings(settings({ ParametricLights: 50 }, {}, { master }))
     expect(lifted.curveLut[160]).toBeGreaterThan(p.curveLut[160])
+  })
+
+  it('exposes the master curve of the layer: the point curve with the parametric curve composed in', () => {
+    const master: [number, number][] = [[0, 0], [128, 160], [255, 255]]
+    for (const s of [
+      settings(),
+      settings({}, {}, { master }),
+      settings({ ParametricShadows: 40, ParametricHighlightSplit: 80 }),
+      settings({ ParametricLights: 50, ParametricDarks: -20 }, {}, { master }),
+    ]) {
+      const lut = masterCurveLut(s)
+      expect(lut).toHaveLength(256)
+      expect(Array.from(lut)).toEqual(Array.from(layerFromSettings(s).curveLut.subarray(0, 256)))
+    }
+    expect(masterCurveLut(settings({ ParametricShadows: 40 }))[20]).not.toBeCloseTo(20 / 255, 3)
   })
 
   it('ignores sharpening, noise reduction and other keys it does not render', () => {

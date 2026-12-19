@@ -13,6 +13,9 @@ import {
 } from '../../domain/dcp/cameraTransform'
 import type { Look } from '../../domain/look/look'
 import type { WhiteBalance } from '../sala/usePhotoSession'
+import { BandsPanel } from './BandsPanel'
+import { CurvePanel } from './CurvePanel'
+import { GradePanel } from './GradePanel'
 import { SliderList } from './SliderList'
 import { ThemedSlider } from './ThemedSlider'
 import './banco.css'
@@ -138,8 +141,14 @@ function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
     }
     case 'effetti':
       return <SliderList groups={controlsOf('effetti')} {...list} />
+    case 'bande':
+      return <BandsPanel {...list} />
+    case 'curve':
+      return <CurvePanel {...list} />
+    case 'viraggio':
+      return <GradePanel {...list} />
     default:
-      // Pellicola, Bande, Curve and Viraggio come with the next tasks.
+      // Pellicola comes with the next task.
       return null
   }
 }

@@ -298,6 +298,86 @@
   cursor: pointer;
 }
 
+/* Bande and Viraggio: one choice among a row of dots or words; every radio is a 44 px target. */
+.banco-radios {
+  display: flex;
+  justify-content: space-between;
+  margin: 4px -6px 0;
+}
+
+.banco .banco-radio {
+  position: relative;
+  flex: 1 1 0;
+  min-width: 44px;
+  padding: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sala-muted);
+}
+
+.banco .banco-radio[aria-checked='true'] {
+  color: var(--sala-text);
+}
+
+.banco .banco-radios-text .banco-radio[aria-checked='true'] {
+  box-shadow: inset 0 -2px 0 var(--sala-accent);
+}
+
+.banco-radio-swatch {
+  display: block;
+  width: 26px;
+  height: 26px;
+  margin: 0 auto;
+  border-radius: 50%;
+  background: var(--c);
+}
+
+.banco-radio[aria-checked='true'] .banco-radio-swatch {
+  box-shadow: 0 0 0 2px var(--sala-bg), 0 0 0 4px var(--sala-text);
+}
+
+.banco-radio-mark {
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--sala-accent);
+  box-shadow: 0 0 0 2px var(--sala-bg);
+}
+
+/* The curve of the look, drawn over a quarter grid; it keeps its square shape whatever the width. */
+.banco-curve {
+  display: block;
+  width: min(100%, 220px);
+  aspect-ratio: 1;
+  margin: 10px auto 4px;
+  background: var(--sala-strip-bg);
+  border: 1px solid var(--sala-line);
+}
+
+.banco-curve-grid line {
+  stroke: var(--sala-line);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.banco-curve-grid .banco-curve-diagonal {
+  stroke: var(--sala-muted);
+  stroke-dasharray: 3 4;
+  opacity: 0.5;
+}
+
+.banco-curve-line {
+  fill: none;
+  stroke: var(--sala-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
 .banco-bottom {
   display: flex;
   align-items: center;
