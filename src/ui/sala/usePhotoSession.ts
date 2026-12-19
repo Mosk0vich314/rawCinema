@@ -6,8 +6,8 @@ import { useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
 import { db } from '../../data/db'
-import { cameraTransform, type CameraTransform } from '../../domain/dcp/cameraTransform'
-import { parseDcp } from '../../domain/dcp/parseDcp'
+import { cameraTransform, whiteBalanceTransform, type CameraTransform } from '../../domain/dcp/cameraTransform'
+import { parseDcp, type DcpProfile } from '../../domain/dcp/parseDcp'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import { decodeRaw, type RawImage } from '../../engine/decode/decoder'
 import { exportJpeg } from '../../engine/export/exportJpeg'
@@ -19,6 +19,12 @@ const DECODE_FAILED = 'Non riesco ad aprire questo file. Scegli un file RAW dell
 const NO_WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
 
+/** A white balance as Lightroom's two sliders give it: kelvin and tint units. */
+export interface WhiteBalance {
+  temperature: number
+  tint: number
+}
+
 export interface Photo {
   name: string
   /** The file as read; every decode gets a copy, because the decoder hands its input to a worker. */
@@ -26,6 +32,18 @@ export interface Photo {
   camera: CameraTransform | null
   /** Why the camera profile is not used, or null. */
   cameraNote: string | null
+  /** The white balance the camera recorded, estimated through the camera profile; null without a camera profile. */
+  asShot: WhiteBalance | null
+}
+
+/** What a photo's colour is decided by: the transform as shot, and where it came from. */
+type CameraLookup = Pick<Photo, 'camera' | 'cameraNote' | 'asShot'>
+
+/** What a white balance needs to be turned into a transform: the camera profile and the as-shot camera. */
+interface WhiteBalanceBasis {
+  dcp: DcpProfile
+  neutral: [number, number, number]
+  asShotCamera: CameraTransform
 }
 
 export interface PhotoSession {
@@ -36,12 +54,18 @@ export interface PhotoSession {
   progress: number
   error: string | null
   exported: string | null
+  /** The white balance chosen for this photo; null: as shot. */
+  whiteBalance: WhiteBalance | null
+  /** The camera transform in use (as shot or for the chosen white balance), for the strip. */
+  camera: CameraTransform | null
   /** A JPEG the share sheet refused to open without a fresh tap. */
   toShare: File | null
   /** A new key mounts a new canvas (the old context is lost on purpose before an export). */
   canvasKey: number
   canvasRef: RefObject<HTMLCanvasElement | null>
   open(file: File): Promise<void>
+  /** Sets the photo's white balance (null: as shot) and gives the renderer the matching camera; the caller redraws. No-op without a camera profile. */
+  setWhiteBalance(wb: WhiteBalance | null): void
   /** Draws the framing with this recipe at the canvas's width; no-op without a photo. */
   draw(recipe: RenderRecipe): void
   /** beforeDecode runs after the preview is destroyed and before the full-size decode; afterRestore once the preview is back. */
@@ -59,17 +83,18 @@ export interface PhotoSession {
  * The camera profile stored for the photo's camera, turned into the transform for its white balance. Without one,
  * LibRaw's own matrix for the camera when it has one (approximate colours), otherwise none (wrong colours).
  */
-async function cameraFor(image: RawImage): Promise<Pick<Photo, 'camera' | 'cameraNote'>> {
-  const fallback = (why: string): Pick<Photo, 'camera' | 'cameraNote'> =>
+async function cameraFor(image: RawImage): Promise<CameraLookup & { dcp: DcpProfile | null }> {
+  const fallback = (why: string): CameraLookup & { dcp: null } =>
     image.rgbCam
-      ? { camera: libRawCameraTransform(image.rgbCam), cameraNote: `${why}: i colori di base usano la matrice generica di LibRaw e sono solo approssimati.` }
-      : { camera: null, cameraNote: `${why}: i colori di base sono sbagliati finché non importi il profilo della fotocamera.` }
+      ? { camera: libRawCameraTransform(image.rgbCam), cameraNote: `${why}: i colori di base usano la matrice generica di LibRaw e sono solo approssimati.`, asShot: null, dcp: null }
+      : { camera: null, cameraNote: `${why}: i colori di base sono sbagliati finché non importi il profilo della fotocamera.`, asShot: null, dcp: null }
   const stored = await db.getCamera(image.model)
   if (!stored) return fallback(`Manca il profilo Adobe per ${image.model}`)
   try {
-    const camera = cameraTransform(parseDcp(stored.bytes), image.neutral)
+    const dcp = parseDcp(stored.bytes)
+    const camera = cameraTransform(dcp, image.neutral)
     const curveNote = `Il profilo Adobe per ${image.model} ha una sua curva tonale, che l'app non applica ancora: usa la curva standard di Adobe.`
-    return { camera, cameraNote: camera.hasToneCurve ? curveNote : null }
+    return { camera, cameraNote: camera.hasToneCurve ? curveNote : null, asShot: { temperature: camera.temperature, tint: camera.tint }, dcp }
   } catch {
     return fallback(`Il profilo Adobe per ${image.model} è illeggibile`)
   }
@@ -102,6 +127,11 @@ export function usePhotoSession(): PhotoSession {
   /** The half-size image on screen; null while the full-size export runs. */
   const previewRef = useRef<RawImage | null>(null)
   const restoredRef = useRef<() => void>(() => {})
+  /** The open photo's camera profile and neutral; null when it has no camera profile. */
+  const basisRef = useRef<WhiteBalanceBasis | null>(null)
+  /** The chosen white balance with its transform, mirrored in `chosen` for rendering; null: as shot. */
+  const chosenRef = useRef<{ wb: WhiteBalance; camera: CameraTransform } | null>(null)
+  const [chosen, setChosen] = useState<{ wb: WhiteBalance; camera: CameraTransform } | null>(null)
   const [photo, setPhoto] = useState<Photo | null>(null)
   const [preview, setPreview] = useState<RawImage | null>(null)
   const [busy, setBusy] = useState<'open' | 'export' | null>(null)
@@ -128,8 +158,11 @@ export function usePhotoSession(): PhotoSession {
     }
   }
 
-  /** Decodes the photo at half size and puts it on screen; the camera transform is looked up unless given. */
-  async function loadPreview(bytes: ArrayBuffer, known?: Pick<Photo, 'camera' | 'cameraNote'>): Promise<Pick<Photo, 'camera' | 'cameraNote'>> {
+  /**
+   * Decodes the photo at half size and puts it on screen; the camera transform is looked up unless given (then it is
+   * the one to show, and the camera profile kept for the white balance stays).
+   */
+  async function loadPreview(bytes: ArrayBuffer, known?: CameraLookup): Promise<CameraLookup> {
     let renderer = rendererRef.current
     if (!renderer) {
       renderer = createRenderer(canvasRef.current!)
@@ -137,7 +170,13 @@ export function usePhotoSession(): PhotoSession {
       rendererRef.current = renderer
     }
     const image = await decodeRaw(bytes.slice(0), { half: true })
-    const camera = known ?? (await cameraFor(image))
+    let camera: CameraLookup
+    if (known) camera = known
+    else {
+      const { dcp, ...looked } = await cameraFor(image)
+      camera = looked
+      basisRef.current = dcp && looked.camera ? { dcp, neutral: image.neutral, asShotCamera: looked.camera } : null
+    }
     renderer.setImage(image)
     renderer.setCamera(camera.camera)
     previewRef.current = image
@@ -153,11 +192,26 @@ export function usePhotoSession(): PhotoSession {
     try {
       const bytes = await file.arrayBuffer()
       const camera = await loadPreview(bytes)
+      chosenRef.current = null
+      setChosen(null)
       setPhoto({ name: file.name, bytes, ...camera })
     } catch (e) {
       setError(messageOf(e))
     } finally {
       setBusy(null)
+    }
+  }
+
+  function setWhiteBalance(wb: WhiteBalance | null): void {
+    const basis = basisRef.current
+    if (!basis) return
+    try {
+      const next = wb && { wb, camera: whiteBalanceTransform(basis.dcp, basis.neutral, wb.temperature, wb.tint) }
+      chosenRef.current = next
+      setChosen(next)
+      rendererRef.current?.setCamera(next?.camera ?? basis.asShotCamera)
+    } catch (e) {
+      setError(messageOf(e))
     }
   }
 
@@ -202,7 +256,7 @@ export function usePhotoSession(): PhotoSession {
         setCanvasKey((k) => k + 1)
       })
       hooks?.beforeDecode?.()
-      const blob = await exportJpeg(photo.bytes, recipe, photo.camera, { onProgress: setProgress })
+      const blob = await exportJpeg(photo.bytes, recipe, chosenRef.current?.camera ?? photo.camera, { onProgress: setProgress })
       const file = new File([blob], exportFileName(photo.name, lookTitle), { type: 'image/jpeg' })
       setExported(file.name)
       await deliver(file)
@@ -210,7 +264,7 @@ export function usePhotoSession(): PhotoSession {
       setError(`Esportazione non riuscita. ${messageOf(e)}`)
     }
     try {
-      await loadPreview(photo.bytes, photo)
+      await loadPreview(photo.bytes, { ...photo, camera: chosenRef.current?.camera ?? photo.camera })
       draw(recipe)
       hooks?.afterRestore?.()
     } catch (e) {
@@ -233,10 +287,13 @@ export function usePhotoSession(): PhotoSession {
     progress,
     error,
     exported,
+    whiteBalance: chosen?.wb ?? null,
+    camera: chosen?.camera ?? photo?.camera ?? null,
     toShare,
     canvasKey,
     canvasRef,
     open,
+    setWhiteBalance,
     draw,
     exportJpeg: exportPhoto,
     shareAgain,
