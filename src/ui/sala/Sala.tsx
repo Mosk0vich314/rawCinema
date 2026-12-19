@@ -1,11 +1,13 @@
 // The sala di proiezione: the open photo, the film strip of its looks, the card of the frame in the middle, Intensità,
-// the reel list and the export. Opening, preview and export of the photo are usePhotoSession's; the frames are the
-// strip renderer's; this screen holds the selection and wires them together.
+// the reel list and the export; and its second mode, the banco di sviluppo, which edits the look on the photo.
+// Opening, preview and export of the photo are usePhotoSession's; the frames are the strip renderer's; the drafts are
+// useDrafts'; this screen holds the selection and wires them together.
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, ReactNode } from 'react'
 import { db } from '../../data/db'
-import { createLookRecipes, NO_LOOK, type LookRecipe } from '../../data/lookRecipes'
+import { createDraftRecipes, createLookRecipes, NO_LOOK, type LookRecipe } from '../../data/lookRecipes'
+import { asNewLook, asUpdate, draftOf, isChanged, lookOfDraft, ORIGINALE, restoreOriginal } from '../../domain/banco/draft'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { Look } from '../../domain/look/look'
 import { frameOfLook, framesOf, reelsOf, startReel } from '../../domain/look/reels'
@@ -13,12 +15,17 @@ import { scaleRecipe } from '../../domain/recipe/variants'
 import type { SourceImage } from '../../engine/gl/renderer'
 import { frameSize, reduceFraming } from '../../engine/thumb/reduce'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
+import { Banco } from '../banco/Banco'
+import type { FilmProfile } from '../banco/FilmPanel'
+import { SaveSheet, type SaveAction } from '../banco/SaveSheet'
 import { FilmStrip } from './FilmStrip'
 import { LookCard } from './LookCard'
 import { PhotoStage } from './PhotoStage'
 import { Readout } from './Readout'
 import { ReelSheet } from './ReelSheet'
-import { messageOf, usePhotoSession } from './usePhotoSession'
+import { useDrafts } from './useDrafts'
+import { useEditedLook } from './useEditedLook'
+import { messageOf, usePhotoSession, type WhiteBalance } from './usePhotoSession'
 import './sala.css'
 
 /** How long the strip must rest on a frame before its look goes on the photo, in ms. */
@@ -74,10 +81,10 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const [reelIndex, setReelIndex] = useState(-1)
   /** The frame in the middle of the strip; the card shows it at once. */
   const [centre, setCentre] = useState(0)
-  /** The current look: the centre frame once the strip has rested on it for REST_MS. Photo and export use it. */
+  /** The current look: the centre frame once the strip has rested on it for REST_MS. Photo, export and banco use it. */
   const [applied, setApplied] = useState<Look | null>(null)
-  /** The look whose recipe has arrived for the photo (null: the original), and that recipe. */
-  const [shown, setShown] = useState<{ lookId: string | null; lookRecipe: LookRecipe }>({ lookId: null, lookRecipe: NO_LOOK })
+  /** The look whose saved recipe has arrived (null: the original), and that recipe. */
+  const [shown, setShown] = useState<{ look: Look | null; lookId: string | null; lookRecipe: LookRecipe }>({ look: null, lookId: null, lookRecipe: NO_LOOK })
   const [intensity, setIntensity] = useState(100)
   /** What went wrong outside the photo session: reading the looks or building a look's recipe. */
   const [lookError, setLookError] = useState<string | null>(null)
@@ -90,6 +97,18 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const [bitmaps, setBitmaps] = useState<ReadonlyMap<number, ImageBitmap>>(() => new Map())
   /** Width / height of the open photo's framing, which the strip frames follow. */
   const [aspect, setAspect] = useState(4 / 3)
+  /** 'banco': the editor takes the place of the strip, the card, Intensità and the bottom bar. */
+  const [mode, setMode] = useState<'sala' | 'banco'>('sala')
+  const [saveOpen, setSaveOpen] = useState(false)
+  /** The imported film profiles, for the banco's Pellicola section. */
+  const [profiles, setProfiles] = useState<FilmProfile[]>([])
+  /** Recipes of drafts: the film profile read and its table decoded once while only sliders move. */
+  const [draftRecipes] = useState(createDraftRecipes)
+  const drafts = useDrafts((e) => setLookError(messageOf(e)))
+  /** The white balance was changed in this visit to the banco: the strip follows it on leaving. */
+  const wbChangedRef = useRef(false)
+  /** The animation frame that redraws the photo after a white-balance change, 0 when none waits. */
+  const wbFrameRef = useRef(0)
 
   // Another photo: Intensità back to 100 and the frames in its aspect, before anything draws it.
   const [seenPhoto, setSeenPhoto] = useState(photo)
@@ -123,24 +142,36 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /** Context losses of the strip renderers already destroyed (one is made again after each export). */
   const pastLossesRef = useRef(0)
 
+  /**
+   * Shows the stored looks: the remembered reel (or, with toItsReel, the reel holding lookId) centred on lookId's frame
+   * ("Originale" when it is not there); apply puts that frame's look on the photo at once.
+   */
+  function showLooks(all: Look[], lookId: string | null, options: { toItsReel?: boolean; apply?: boolean } = {}): void {
+    const next = reelsOf(all)
+    let index = startReel(next, rememberedReel())
+    const its = options.toItsReel && lookId !== null ? next.findIndex((r) => r.looks.some((l) => l.id === lookId)) : -1
+    if (its !== -1) index = its
+    const frame = frameOfLook(next[index] ?? null, lookId)
+    setLooks(all)
+    setLoaded(true)
+    setReelIndex(index)
+    setCentre(frame)
+    if (options.apply) setApplied(framesOf(next[index] ?? null)[frame] ?? null)
+  }
+
   useEffect(() => {
     let live = true
+    // An import can change a film profile under a look or a draft.
     recipes.clear()
+    draftRecipes.forget()
     db.getLooks()
-      .then((all) => {
-        if (!live) return
-        const next = reelsOf(all)
-        const index = startReel(next, rememberedReel())
-        setLooks(all)
-        setLoaded(true)
-        setReelIndex(index)
-        setCentre(frameOfLook(next[index] ?? null, appliedRef.current?.id ?? null))
-      })
+      .then((all) => live && showLooks(all, appliedRef.current?.id ?? null))
       .catch((e) => live && setLookError(messageOf(e)))
     return () => {
       live = false
     }
-  }, [libraryVersion, recipes])
+    // showLooks only calls setters.
+  }, [libraryVersion, recipes, draftRecipes])
 
   const reelName = reel?.name ?? null
   useEffect(() => {
@@ -158,7 +189,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       .get(applied)
       .then((lookRecipe) => {
         if (!live) return
-        setShown({ lookId: applied?.id ?? null, lookRecipe })
+        setShown({ look: applied, lookId: applied?.id ?? null, lookRecipe })
         setLookError(null)
       })
       .catch((e) => live && setLookError(messageOf(e)))
@@ -236,6 +267,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       const strip = stripRef.current
       stripRef.current = null
       strip?.destroy()
+      cancelAnimationFrame(wbFrameRef.current)
     },
     [],
   )
@@ -252,7 +284,110 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     return () => clearInterval(timer)
   }, [readoutOpen])
 
-  const stageRecipe = useMemo(() => scaleRecipe(shown.lookRecipe.recipe, intensity / 100), [shown, intensity])
+  // The look on the photo: the applied frame's draft when it has one, else its saved look. Until the recipe of the
+  // applied frame is ready, the photo keeps the last one it had.
+  const appliedKey = applied?.id ?? ORIGINALE
+  const appliedDraft = drafts.drafts.get(appliedKey) ?? null
+  const edited = useEditedLook(applied, appliedDraft, draftRecipes, (e) => setLookError(messageOf(e)))
+  const ready = appliedDraft ? (edited?.base === applied ? edited : null) : shown.look === applied ? shown : null
+  const onStageRef = useRef<{ lookId: string | null; lookRecipe: LookRecipe }>(shown)
+  if (ready) onStageRef.current = ready
+  const onStage = onStageRef.current
+  // Intensità scales the look in the sala; the banco shows the draft at full strength.
+  const stageRecipe = useMemo(
+    () => (mode === 'banco' ? onStage.lookRecipe.recipe : scaleRecipe(onStage.lookRecipe.recipe, intensity / 100)),
+    [onStage, intensity, mode],
+  )
+  const stageRecipeRef = useRef(stageRecipe)
+  stageRecipeRef.current = stageRecipe
+  /** A press in the banco shows the saved look: what the edits changed. */
+  const savedCompare = useMemo(() => ({ recipe: shown.lookRecipe.recipe, label: 'Prima' }), [shown])
+  /** The draft the banco edits: the stored one, or a fresh copy of the look until the first change makes it a draft. */
+  const freshDraft = useMemo(() => draftOf(applied, new Date().toISOString()), [applied])
+  const bancoDraft = appliedDraft ?? freshDraft
+
+  useEffect(() => {
+    if (mode !== 'banco') return
+    let live = true
+    db.listProfiles()
+      .then((all) => live && setProfiles(all))
+      .catch((e) => live && setLookError(messageOf(e)))
+    return () => {
+      live = false
+    }
+  }, [mode, libraryVersion])
+
+  function enterBanco() {
+    setApplied(frames[centre] ?? null)
+    wbChangedRef.current = false
+    setMode('banco')
+    // The system back gesture leaves the banco: it pops this entry.
+    history.pushState({ banco: true }, '')
+  }
+
+  /** Leaves the banco through the entry pushed on entering; popstate does the rest. */
+  const closeBanco = () => history.back()
+
+  function onLeftBanco() {
+    setMode('sala')
+    setSaveOpen(false)
+    if (appliedDraft && !isChanged(appliedDraft, applied)) drafts.drop(appliedKey)
+    const reduced = reducedRef.current
+    if (wbChangedRef.current && reduced) {
+      // The frames follow the photo's new white balance now, not while the slider moved.
+      reducedRef.current = { image: reduced.image, camera: session.camera }
+      stripRef.current?.setPhoto(reduced.image, session.camera)
+    }
+    wbChangedRef.current = false
+  }
+  const onLeftBancoRef = useRef(onLeftBanco)
+  onLeftBancoRef.current = onLeftBanco
+  useEffect(() => {
+    if (mode !== 'banco') return
+    const onPop = () => onLeftBancoRef.current()
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [mode])
+
+  function onWhiteBalance(wb: WhiteBalance | null) {
+    session.setWhiteBalance(wb)
+    wbChangedRef.current = true
+    if (wbFrameRef.current) return
+    wbFrameRef.current = requestAnimationFrame(() => {
+      wbFrameRef.current = 0
+      session.draw(stageRecipeRef.current)
+    })
+  }
+
+  async function onSaveAction(action: SaveAction) {
+    setSaveOpen(false)
+    setLookError(null)
+    const base = applied
+    const now = new Date().toISOString()
+    try {
+      if (action.kind === 'new') {
+        const look = asNewLook({ ...bancoDraft, card: action.card }, base, crypto.randomUUID(), now)
+        await db.putLook(look)
+        drafts.drop(appliedKey)
+        showLooks(await db.getLooks(), look.id, { toItsReel: true, apply: true })
+        closeBanco()
+        return
+      }
+      if (!base) return // the sheet offers only a new look from "Originale"
+      if (action.kind === 'delete') {
+        await db.deleteLook(base.id)
+        drafts.drop(appliedKey)
+        showLooks(await db.getLooks(), null, { apply: true })
+        closeBanco()
+        return
+      }
+      await db.putLook(action.kind === 'update' ? asUpdate({ ...bancoDraft, card: action.card }, base, now) : restoreOriginal(base, now))
+      drafts.drop(appliedKey)
+      showLooks(await db.getLooks(), base.id, { apply: true })
+    } catch (e) {
+      setLookError(`Salvataggio non riuscito. ${messageOf(e)}`)
+    }
+  }
 
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const input = event.currentTarget
@@ -271,7 +406,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     try {
       let recipe
       try {
-        recipe = scaleRecipe((await recipes.get(applied)).recipe, intensity / 100)
+        const draft = drafts.drafts.get(applied?.id ?? ORIGINALE)
+        const lookRecipe = draft ? await draftRecipes.get(lookOfDraft(draft, applied)) : await recipes.get(applied)
+        recipe = scaleRecipe(lookRecipe.recipe, intensity / 100)
       } catch (e) {
         setLookError(`Esportazione non riuscita. ${messageOf(e)}`)
         return
@@ -297,7 +434,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
 
   const cardLook = frames[centre] ?? null
   const cardLookId = cardLook?.id ?? null
-  const notes = [...(cardLookId === shown.lookId ? shown.lookRecipe.notes : []), ...(photo?.cameraNote ? [photo.cameraNote] : [])]
+  /** The photo shows the card's look (its draft, when it has one). */
+  const showsCard = ready !== null && ready.lookId === cardLookId
+  const notes = [...(showsCard ? ready.lookRecipe.notes : []), ...(photo?.cameraNote ? [photo.cameraNote] : [])]
+  const banco = mode === 'banco'
+  const alert = (error ?? lookError) && (
+    <p role="alert" className="sala-status sala-alert">
+      {error ?? lookError}
+    </p>
+  )
   const openPicker = () => inputRef.current?.click()
   /** With no look stored there is nothing else to show, so the library shows without being asked. */
   const libraryForced = loaded && reels.length === 0
@@ -308,121 +453,155 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   }, [libraryForced])
 
   return (
-    <div className="sala">
-      <header className="sala-top">
-        {photo ? (
-          <button type="button" aria-label="Apri un'altra foto" disabled={busy !== null} onClick={openPicker}>
-            ‹ Apri
-          </button>
-        ) : (
-          <span />
-        )}
-        <h1>
-          <button type="button" aria-expanded={readoutOpen} onClick={() => setReadoutOpen((open) => !open)}>
-            rawCinema
-          </button>
-        </h1>
-      </header>
+    <div className={banco ? 'sala sala-banco' : 'sala'}>
+      {!banco && (
+        <header className="sala-top">
+          {photo ? (
+            <button type="button" aria-label="Apri un'altra foto" disabled={busy !== null} onClick={openPicker}>
+              ‹ Apri
+            </button>
+          ) : (
+            <span />
+          )}
+          <h1>
+            <button type="button" aria-expanded={readoutOpen} onClick={() => setReadoutOpen((open) => !open)}>
+              rawCinema
+            </button>
+          </h1>
+        </header>
+      )}
       <input ref={inputRef} type="file" hidden aria-label="File RAW da aprire" onChange={onFile} />
       {/* Mounted, hidden, before the first photo: the session draws the photo on its canvas while opening it.
           aria-busy: the photo does not show the centre frame's look yet. */}
-      <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={cardLookId !== shown.lookId}>
-        <PhotoStage session={session} recipe={stageRecipe} dipKey={shown.lookId ?? ''} original={NO_LOOK.recipe} />
+      <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={!showsCard}>
+        <PhotoStage
+          session={session}
+          recipe={stageRecipe}
+          dipKey={onStage.lookId ?? ''}
+          original={NO_LOOK.recipe}
+          compare={banco ? savedCompare : undefined}
+          maxHeight={banco ? '40dvh' : undefined}
+        />
       </div>
-      {!photo && (
-        <button type="button" className="sala-screen" aria-label="Apri una foto" disabled={busy !== null} onClick={openPicker}>
-          <span className="sala-screen-plus" aria-hidden="true">
-            +
-          </span>
-          <span className="sala-screen-title">Apri una foto</span>
-          <span className="sala-screen-hint">dalla galleria, in formato ARW</span>
-        </button>
+      {banco && (
+        <>
+          {alert}
+          <Banco
+            draft={bancoDraft}
+            base={applied}
+            notes={notes}
+            whiteBalance={session.whiteBalance}
+            asShot={photo?.asShot ?? null}
+            profiles={profiles}
+            onDraft={drafts.set}
+            onWhiteBalance={onWhiteBalance}
+            onSave={() => setSaveOpen(true)}
+            onDiscard={() => drafts.drop(appliedKey)}
+            onClose={closeBanco}
+          />
+          {saveOpen && <SaveSheet draft={bancoDraft} base={applied} onAction={onSaveAction} onClose={() => setSaveOpen(false)} />}
+        </>
       )}
-      {photo ? (
-        <FilmStrip frames={frames} bitmaps={bitmaps} centre={centre} onCentre={setCentre} frameWidth={frameWidth} frameHeight={FRAME_HEIGHT} />
-      ) : (
-        <div className="sala-strip-empty" aria-hidden="true">
-          <i />
-          <i />
-          <i />
-          <i />
-          <i />
-        </div>
-      )}
-      <div className="sala-scroll">
-        {readoutOpen && <Readout timings={timings} reduceMs={reduceMs} />}
-        {busy === 'open' && (
-          <p role="status" className="sala-status">
-            Apertura della foto in corso…
-          </p>
-        )}
-        {busy === 'export' && (
-          <p role="status" className="sala-status">
-            Esportazione in corso: {Math.round(progress * 100)} %
-            <progress value={progress} max={1} />
-          </p>
-        )}
-        {exported && busy === null && (
-          <p role="status" className="sala-status">
-            JPEG pronto: {exported}
-          </p>
-        )}
-        {toShare && (
-          <button type="button" className="sala-action" onClick={session.shareAgain}>
-            Condividi il JPEG
-          </button>
-        )}
-        {(error ?? lookError) && (
-          <p role="alert" className="sala-status sala-alert">
-            {error ?? lookError}
-          </p>
-        )}
-        {photo ? (
-          <LookCard look={cardLook} notes={notes} />
-        ) : (
-          <div className="sala-empty">
-            {reel && !libraryShown && (
-              <section className="sala-card" aria-label="In sala">
-                <p className="sala-card-year">IN SALA</p>
-                <h2 className="sala-card-title">{reel.name}</h2>
-                <p className="sala-empty-note">
-                  {reel.looks.length === 1 ? '1 look pronto' : `${reel.looks.length} look pronti`}. La pellicola si riempie appena apri una foto.
-                </p>
-              </section>
-            )}
-            {/* Kept mounted while hidden: an import that runs goes on, with its progress, when the library is closed. */}
-            <div hidden={!libraryShown}>{importPanel}</div>
-          </div>
-        )}
-      </div>
-      {photo && (
-        <div className="sala-intensity">
-          <label htmlFor={intensityId}>Intensità</label>
-          <input id={intensityId} type="range" min={0} max={100} value={intensity} onChange={(e) => setIntensity(Number(e.currentTarget.value))} />
-          <output htmlFor={intensityId}>{intensity}</output>
-        </div>
-      )}
-      <footer className="sala-bottom">
-        <button ref={reelButtonRef} type="button" aria-haspopup="dialog" disabled={!reel} onClick={() => setSheetOpen(true)}>
-          {reel ? (
-            <>
-              {reel.name}
-              <span aria-hidden="true"> ▾</span>
-            </>
-          ) : (
-            'Nessuna bobina'
+      {!banco && (
+        <>
+          {!photo && (
+            <button type="button" className="sala-screen" aria-label="Apri una foto" disabled={busy !== null} onClick={openPicker}>
+              <span className="sala-screen-plus" aria-hidden="true">
+                +
+              </span>
+              <span className="sala-screen-title">Apri una foto</span>
+              <span className="sala-screen-hint">dalla galleria, in formato ARW</span>
+            </button>
           )}
-        </button>
-        {photo ? (
-          <button type="button" disabled={busy !== null} onClick={onExport}>
-            Esporta
-          </button>
-        ) : (
-          <button type="button" aria-expanded={libraryShown} disabled={libraryForced} onClick={() => setLibraryOpen((open) => !open)}>
-            Libreria
-          </button>
-        )}
-      </footer>
+          {photo ? (
+            <FilmStrip frames={frames} bitmaps={bitmaps} centre={centre} onCentre={setCentre} frameWidth={frameWidth} frameHeight={FRAME_HEIGHT} />
+          ) : (
+            <div className="sala-strip-empty" aria-hidden="true">
+              <i />
+              <i />
+              <i />
+              <i />
+              <i />
+            </div>
+          )}
+          <div className="sala-scroll">
+            {readoutOpen && <Readout timings={timings} reduceMs={reduceMs} />}
+            {busy === 'open' && (
+              <p role="status" className="sala-status">
+                Apertura della foto in corso…
+              </p>
+            )}
+            {busy === 'export' && (
+              <p role="status" className="sala-status">
+                Esportazione in corso: {Math.round(progress * 100)} %
+                <progress value={progress} max={1} />
+              </p>
+            )}
+            {exported && busy === null && (
+              <p role="status" className="sala-status">
+                JPEG pronto: {exported}
+              </p>
+            )}
+            {toShare && (
+              <button type="button" className="sala-action" onClick={session.shareAgain}>
+                Condividi il JPEG
+              </button>
+            )}
+            {alert}
+            {photo ? (
+              <LookCard look={cardLook} notes={notes} modified={drafts.drafts.has(cardLookId ?? ORIGINALE)} />
+            ) : (
+              <div className="sala-empty">
+                {reel && !libraryShown && (
+                  <section className="sala-card" aria-label="In sala">
+                    <p className="sala-card-year">IN SALA</p>
+                    <h2 className="sala-card-title">{reel.name}</h2>
+                    <p className="sala-empty-note">
+                      {reel.looks.length === 1 ? '1 look pronto' : `${reel.looks.length} look pronti`}. La pellicola si riempie appena apri una foto.
+                    </p>
+                  </section>
+                )}
+                {/* Kept mounted while hidden: an import that runs goes on, with its progress, when the library is closed. */}
+                <div hidden={!libraryShown}>{importPanel}</div>
+              </div>
+            )}
+          </div>
+          {photo && (
+            <div className="sala-intensity">
+              <label htmlFor={intensityId}>Intensità</label>
+              <input id={intensityId} type="range" min={0} max={100} value={intensity} onChange={(e) => setIntensity(Number(e.currentTarget.value))} />
+              <output htmlFor={intensityId}>{intensity}</output>
+            </div>
+          )}
+          <footer className="sala-bottom">
+            <button ref={reelButtonRef} type="button" aria-haspopup="dialog" disabled={!reel} onClick={() => setSheetOpen(true)}>
+              {reel ? (
+                <>
+                  {reel.name}
+                  <span aria-hidden="true"> ▾</span>
+                </>
+              ) : (
+                'Nessuna bobina'
+              )}
+            </button>
+            {photo ? (
+              <>
+                {/* Disabled until the stored drafts are read, so that a fresh draft never hides a stored one. */}
+                <button type="button" disabled={busy !== null || !drafts.loaded} onClick={enterBanco}>
+                  Banco
+                </button>
+                <button type="button" disabled={busy !== null} onClick={onExport}>
+                  Esporta
+                </button>
+              </>
+            ) : (
+              <button type="button" aria-expanded={libraryShown} disabled={libraryForced} onClick={() => setLibraryOpen((open) => !open)}>
+                Libreria
+              </button>
+            )}
+          </footer>
+        </>
+      )}
       {sheetOpen && reel && <ReelSheet reels={reels} current={reelIndex} onPick={pickReel} onClose={closeSheet} />}
     </div>
   )

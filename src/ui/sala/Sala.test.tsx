@@ -4,8 +4,9 @@ import { db, type StoredProfile } from '../../data/db'
 import { resetDb } from '../../data/db.testutil'
 import { toFile } from '../../data/files.testutil'
 import { createLookRecipes, NO_LOOK } from '../../data/lookRecipes'
+import { draftOf, editValue } from '../../domain/banco/draft'
 import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
-import type { Look } from '../../domain/look/look'
+import { OWN_GROUP, type Look } from '../../domain/look/look'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import { scaleRecipe } from '../../domain/recipe/variants'
 import { DecodeError, decodeRaw, type RawImage } from '../../engine/decode/decoder'
@@ -691,3 +692,283 @@ describe('Sala', () => {
     expect(share).toHaveBeenCalledTimes(2)
   })
 })
+
+const bancoButton = () => screen.getByRole('button', { name: 'Banco' })
+const exposureSlider = () => screen.getByRole('slider', { name: 'Tono Esposizione' })
+const dips = () => document.querySelectorAll('.sala-dip')
+const NOW = '2026-12-19T00:00:00.000Z'
+
+/** Opens the banco once the stored drafts are read and waits for its sections. */
+async function enterBanco() {
+  await waitFor(() => expect(bancoButton()).toBeEnabled())
+  fireEvent.click(bancoButton())
+  await screen.findByRole('tablist', { name: 'Sezioni del banco' })
+}
+
+/** Opens a photo with the look in frame 1 on it, drawn. */
+async function openOnLook(l: Look) {
+  await openPhoto()
+  await screen.findByRole('option', { name: l.title })
+  centreOn(1)
+  await waitApplied()
+  const saved = await recipeOf(l)
+  await waitFor(() => expect(drawn()).toContainEqual(saved))
+  return saved
+}
+
+/** Moves Esposizione in the banco and waits for the photo to be drawn with it. */
+async function moveExposure(value: number) {
+  const before = drawn().length
+  fireEvent.change(exposureSlider(), { target: { value: String(value) } })
+  await waitFor(() => expect(drawn().length).toBeGreaterThan(before))
+}
+
+describe('Sala with the banco', () => {
+  it('offers "Banco" only with a photo open', async () => {
+    render(<Sala />)
+    expect(screen.queryByRole('button', { name: 'Banco' })).toBeNull()
+    await openPhoto()
+    await waitFor(() => expect(bancoButton()).toBeEnabled())
+  })
+
+  it('replaces the strip, the card, Intensità and the bottom bar with the banco', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    expect(screen.queryByRole('listbox')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Scheda del look' })).toBeNull()
+    expect(screen.queryByRole('slider', { name: 'Intensità' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Esporta' })).toBeNull()
+    expect(screen.queryByRole('button', { name: "Apri un'altra foto" })).toBeNull()
+    expect(screen.getByRole('button', { name: '‹ Sala' })).toBeInTheDocument()
+    expect(screen.getByRole('img', { name: 'Foto: DSC01985.ARW' })).toBeVisible()
+  })
+
+  it('draws a moved slider once, at full strength and without a dip', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    fireEvent.change(slider(), { target: { value: '50' } })
+    await enterBanco()
+    const before = drawn().length
+    fireEvent.change(exposureSlider(), { target: { value: '1.5' } })
+    await waitFor(() => expect(drawn().length).toBe(before + 1))
+    expect(drawn().at(-1)!.layers[0].exposure).toBe(1.5)
+    expect(dips()).toHaveLength(0)
+    // Nothing more arrives in the next frames.
+    await new Promise((r) => setTimeout(r, 50))
+    expect(drawn().length).toBe(before + 1)
+  })
+
+  it('coalesces slider moves within one animation frame into one draw', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    const before = drawn().length
+    fireEvent.change(exposureSlider(), { target: { value: '0.5' } })
+    fireEvent.change(exposureSlider(), { target: { value: '1' } })
+    fireEvent.change(exposureSlider(), { target: { value: '1.5' } })
+    await waitFor(() => expect(drawn().length).toBe(before + 1))
+    expect(drawn().at(-1)!.layers[0].exposure).toBe(1.5)
+    await new Promise((r) => setTimeout(r, 50))
+    expect(drawn().length).toBe(before + 1)
+  })
+
+  it('marks the card "· modificato" after leaving with a change, and shows the strip again', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(cardTitle()).toBe('Uno · modificato')
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('drops on leaving a draft that equals its look', async () => {
+    const uno: Look = { ...look('a', 'Uno', 1970), settings: { values: { Exposure2012: 0.5 }, flags: {}, curves: {} } }
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    await moveExposure(uno.settings.values.Exposure2012)
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(cardTitle()).toBe('Uno')
+    await waitFor(async () => expect(await db.getDrafts()).toEqual([]))
+  })
+
+  it('leaves the banco on the browser back gesture', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(screen.getByRole('listbox', { name: 'Pellicola dei look' })).toBeInTheDocument()
+    expect(screen.queryByRole('tablist')).toBeNull()
+  })
+
+  it('marks "· modificato" and draws the edit of a draft stored before the screen started', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    await db.putDraft(editValue(draftOf(uno, NOW), 'Exposure2012', 2, NOW))
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    expect(cardTitle()).toBe('Uno · modificato')
+    await waitFor(() => expect(drawn().at(-1)!.layers[0].exposure).toBe(2))
+  })
+
+  it('exports the edited look', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    await db.putDraft(editValue(draftOf(uno, NOW), 'Exposure2012', 2, NOW))
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    await waitFor(() => expect(drawn().at(-1)!.layers[0].exposure).toBe(2))
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Uno.jpg')
+    expect(vi.mocked(exportJpeg).mock.calls[0][1].layers[0].exposure).toBe(2)
+  })
+
+  it('saves a new look from "Originale" into "I miei look", shows it on the strip and ends the draft', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    await moveExposure(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.change(within(sheet).getByLabelText('Titolo'), { target: { value: 'Prova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
+    const option = await screen.findByRole('option', { name: 'Prova' })
+    expect(option).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tablist')).toBeNull()
+    expect(cardTitle()).toBe('Prova')
+    expect(screen.getByRole('button', { name: OWN_GROUP })).toHaveAttribute('aria-haspopup', 'dialog')
+    const [stored] = await db.getLooks()
+    expect(stored).toMatchObject({ title: 'Prova', group: OWN_GROUP, origin: 'created', profileUuid: null })
+    expect(stored.settings.values.Exposure2012).toBe(1)
+    await waitFor(async () => expect(await db.getDrafts()).toEqual([]))
+    await waitFor(() => expect(drawn().at(-1)!.layers[0].exposure).toBe(1))
+  })
+
+  it('updates the look it started from and stays on its frame', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno, look('b', 'Due', 1980)])
+    render(<Sala />)
+    await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Salva il look' })).getByRole('button', { name: 'Aggiorna «Uno»' }))
+    await waitFor(async () => expect((await db.getLooks()).find((l) => l.id === 'a')?.settings.values.Exposure2012).toBe(1.5))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'Uno' })).toBeInTheDocument()
+    await waitFor(async () => expect(await db.getDrafts()).toEqual([]))
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(cardTitle()).toBe('Uno')
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('deletes a look created in the app and goes back to "Originale"', async () => {
+    const mine: Look = { ...look('m', 'Mio', 1960, null, OWN_GROUP), origin: 'created' }
+    await db.putLooks([mine, look('a', 'Uno', 1970, null, OWN_GROUP)])
+    render(<Sala />)
+    await openOnLook(mine)
+    await enterBanco()
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Elimina questo look' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Elimina' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    await waitFor(() => expect(optionNames()).toEqual(['Originale', 'Uno']))
+    expect(cardTitle()).toBe('Originale')
+    expect((await db.getLooks()).map((l) => l.id)).toEqual(['a'])
+  })
+
+  it('says when a save fails and keeps the draft', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    await moveExposure(1)
+    vi.spyOn(db, 'putLook').mockRejectedValue(new Error('disco pieno'))
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.change(within(sheet).getByLabelText('Titolo'), { target: { value: 'Prova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Salvataggio non riuscito. Errore: disco pieno')
+    expect(screen.getByRole('tablist')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Originale · modificato' })).toBeInTheDocument()
+    await waitFor(async () => expect((await db.getDrafts()).map((d) => d.settings.values.Exposure2012)).toEqual([1]))
+  })
+
+  it('shows the saved look, labelled "Prima", while the photo is pressed in the banco', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    const saved = await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    fireEvent.pointerDown(document.querySelector('.sala-canvas')!)
+    expect(drawn().at(-1)).toEqual(saved)
+    expect(screen.getByText('Prima')).toBeInTheDocument()
+  })
+
+  it('shows the saved look again after "Annulla tutto" is confirmed', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    const saved = await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla tutto' }))
+    fireEvent.click(within(screen.getByRole('group', { name: 'Conferma' })).getByRole('button', { name: 'Annulla tutto' }))
+    await waitFor(() => expect(drawn().at(-1)).toEqual(saved))
+    await waitFor(async () => expect(await db.getDrafts()).toEqual([]))
+  })
+
+  it('changes the white balance of the photo and gives the strip the new camera on leaving', async () => {
+    await db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes: buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard' })) })
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    const cameras = renderer.setCamera.mock.calls.length
+    const draws = renderer.render.mock.calls.length
+    fireEvent.change(screen.getByRole('slider', { name: 'Temperatura' }), { target: { value: '300' } })
+    expect(renderer.setCamera.mock.calls.length).toBe(cameras + 1)
+    await waitFor(() => expect(renderer.render.mock.calls.length).toBeGreaterThan(draws))
+    const camera = renderer.setCamera.mock.calls.at(-1)![0]
+    expect(strips[0].setPhoto).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(strips[0].setPhoto).toHaveBeenCalledTimes(2)
+    expect(strips[0].setPhoto).toHaveBeenLastCalledWith(expect.objectContaining({ width: 112, height: 84 }), camera)
+  })
+
+  it("reads a draft's film profile again after an import", async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    await db.putDraft({ ...draftOf(uno, NOW), profileUuid: 'P1', profileName: 'Pellicola' })
+    const { rerender } = render(<Sala libraryVersion={0} />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    expect(await within(screen.getByRole('region', { name: 'Scheda del look' })).findByText(MISSING)).toBeInTheDocument()
+    await db.putProfiles([profile('P1', null)])
+    rerender(<Sala libraryVersion={1} />)
+    await waitFor(() => expect(screen.queryByText(MISSING)).not.toBeInTheDocument())
+  })
+})
+

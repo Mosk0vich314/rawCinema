@@ -166,6 +166,32 @@ describe('PhotoStage', () => {
     expect(dips()).toHaveLength(0)
   })
 
+  it('shows what compare names while the photo is pressed, with its label', () => {
+    const before = named('before')
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} compare={{ recipe: before, label: 'Prima' }} />)
+    const photo = session.canvasRef.current!
+    calls = []
+    fireEvent.pointerDown(photo)
+    expect(calls).toEqual(['draw before'])
+    expect(screen.getByText('Prima')).toBeInTheDocument()
+    expect(screen.queryByText('Originale')).not.toBeInTheDocument()
+    const restored = vi.mocked(session.onRestored).mock.calls.at(-1)![0]
+    calls = []
+    act(() => restored())
+    expect(calls).toEqual(['draw before'])
+    fireEvent.pointerUp(photo)
+    expect(calls).toEqual(['draw before', 'draw first'])
+    expect(screen.queryByText('Prima')).not.toBeInTheDocument()
+  })
+
+  it('limits the photo to half the screen height unless told another height', () => {
+    const { container, rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    const box = container.querySelector<HTMLElement>('.sala-photo')!
+    expect(box.style.getPropertyValue('--sala-photo-max')).toBe('50dvh')
+    rerender(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} maxHeight="40dvh" />)
+    expect(box.style.getPropertyValue('--sala-photo-max')).toBe('40dvh')
+  })
+
   it('treats a cancelled press as a release', () => {
     render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     const photo = session.canvasRef.current!

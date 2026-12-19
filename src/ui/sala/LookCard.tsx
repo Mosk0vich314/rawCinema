@@ -4,8 +4,10 @@
 import type { Look } from '../../domain/look/look'
 import './sala.css'
 
-/** look null: the title "Originale" and the line "La foto senza alcun look.". Empty fields are left out. notes in a muted line each. */
-export function LookCard({ look, notes }: { look: Look | null; notes: string[] }) {
+/** look null: the title "Originale" and the line "La foto senza alcun look.". Empty fields are left out. notes in a muted line each.
+ *  modified: the look has a draft, which the title says with "· modificato". */
+export function LookCard({ look, notes, modified = false }: { look: Look | null; notes: string[]; modified?: boolean }) {
+  const mark = modified && <em> · modificato</em>
   const credits = look
     ? ([
         ['Fotografia', look.cinematographer],
@@ -18,7 +20,10 @@ export function LookCard({ look, notes }: { look: Look | null; notes: string[] }
       {look ? (
         <>
           {look.year !== null && <p className="sala-card-year">{look.year}</p>}
-          <h2 className="sala-card-title">{look.title}</h2>
+          <h2 className="sala-card-title">
+            {look.title}
+            {mark}
+          </h2>
           {credits.length > 0 && (
             <dl className="sala-card-credits">
               {credits.map(([label, value]) => (
@@ -33,7 +38,10 @@ export function LookCard({ look, notes }: { look: Look | null; notes: string[] }
         </>
       ) : (
         <>
-          <h2 className="sala-card-title">Originale</h2>
+          <h2 className="sala-card-title">
+            Originale
+            {mark}
+          </h2>
           <p className="sala-card-description">La foto senza alcun look.</p>
         </>
       )}

@@ -17,22 +17,31 @@ const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motio
  * Shows session's canvas and draws recipe whenever it changes (by identity). When dipKey changes too (a new look, not
  * the same look at another Intensità) after the first draw, the previous picture stays on top while a rippling
  * liquid surface rises over it in DIP_MS, and the new picture stays wet for DRY_MS more (paintDip); with
- * prefers-reduced-motion, or with the same dipKey, the new picture simply replaces it. While the photo is pressed, original is drawn and the label "Originale"
- * shows; on release, cancel or leave, recipe is drawn again, without a dip. When the session's WebGL context comes
- * back, what should be on screen is drawn again (original while pressed, else recipe).
+ * prefers-reduced-motion, or with the same dipKey, the new picture simply replaces it. While the photo is pressed,
+ * compare's recipe is drawn and its label shows (by default original, "Originale"); on release, cancel or leave,
+ * recipe is drawn again, without a dip. When the session's WebGL context comes back, what should be on screen is drawn
+ * again (compare's recipe while pressed, else recipe). maxHeight (a CSS length, default 50dvh) caps the photo's height.
  */
 export function PhotoStage({
   session,
   recipe,
   dipKey,
   original,
+  compare,
+  maxHeight = '50dvh',
 }: {
   session: PhotoSession
   recipe: RenderRecipe
   /** Names what the dip follows (the look); a recipe change under the same key is drawn without a dip. */
   dipKey: string
   original: RenderRecipe
+  /** What a press shows; default: original, labelled "Originale". */
+  compare?: { recipe: RenderRecipe; label: string }
+  /** CSS length for --sala-photo-max, the photo's greatest height. */
+  maxHeight?: string
 }) {
+  const pressedRecipe = compare?.recipe ?? original
+  const pressedLabel = compare?.label ?? 'Originale'
   const { preview, canvasRef, canvasKey } = session
   /** Holds the overlays of the dip; React renders no children into it. */
   const layerRef = useRef<HTMLDivElement>(null)
@@ -42,9 +51,9 @@ export function PhotoStage({
   const pressedRef = useRef(false)
   const [pressed, setPressed] = useState(false)
   // A restored context has lost its picture: draw again what should be on screen, with the latest props.
-  const latestRef = useRef({ recipe, original })
-  latestRef.current = { recipe, original }
-  session.onRestored(() => session.draw(pressedRef.current ? latestRef.current.original : latestRef.current.recipe))
+  const latestRef = useRef({ recipe, pressedRecipe })
+  latestRef.current = { recipe, pressedRecipe }
+  session.onRestored(() => session.draw(pressedRef.current ? latestRef.current.pressedRecipe : latestRef.current.recipe))
 
   function endDip(): void {
     const dip = dipRef.current
@@ -126,7 +135,7 @@ export function PhotoStage({
     pressedRef.current = true
     setPressed(true)
     endDip()
-    session.draw(original)
+    session.draw(pressedRecipe)
   }
 
   function release(): void {
@@ -140,7 +149,7 @@ export function PhotoStage({
 
   const aspect = preview ? preview.crop.width / preview.crop.height : 4 / 3
   return (
-    <div className="sala-photo">
+    <div className="sala-photo" style={{ '--sala-photo-max': maxHeight } as CSSProperties}>
       <div
         className="sala-frame"
         style={{ '--sala-aspect': aspect } as CSSProperties}
@@ -152,7 +161,7 @@ export function PhotoStage({
       >
         <canvas key={canvasKey} ref={canvasRef} className="sala-canvas" />
         <div ref={layerRef} className="sala-dip-layer" />
-        {pressed && <span className="sala-compare">Originale</span>}
+        {pressed && <span className="sala-compare">{pressedLabel}</span>}
       </div>
     </div>
   )

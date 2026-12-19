@@ -66,4 +66,11 @@ describe('LookCard', () => {
     expect(screen.getByText('Prima nota.')).toBeInTheDocument()
     expect(screen.getByText('Seconda nota.')).toBeInTheDocument()
   })
+
+  it('marks an edited look "· modificato" after its title', () => {
+    const { rerender } = render(<LookCard look={look()} notes={[]} modified />)
+    expect(screen.getByRole('heading', { name: 'Il deserto · modificato' })).toBeInTheDocument()
+    rerender(<LookCard look={null} notes={[]} modified />)
+    expect(screen.getByRole('heading', { name: 'Originale · modificato' })).toBeInTheDocument()
+  })
 })

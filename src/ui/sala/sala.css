@@ -184,12 +184,13 @@
   color: var(--sala-muted);
 }
 
-/* The photo: whole, at most half the screen high, centred with the background at its sides. */
+/* The photo: whole, at most --sala-photo-max high (set by PhotoStage: half the screen in the sala, less in the banco),
+   centred with the background at its sides. */
 .sala-photo {
   display: flex;
   justify-content: center;
   align-items: center;
-  max-height: 50dvh;
+  max-height: var(--sala-photo-max, 50dvh);
   overflow: hidden;
   background: var(--sala-bg);
 }
@@ -197,7 +198,7 @@
 /* --sala-aspect (width / height of the framing) is set by PhotoStage. */
 .sala-frame {
   position: relative;
-  width: min(100%, calc(50dvh * var(--sala-aspect, 1.3333)));
+  width: min(100%, calc(var(--sala-photo-max, 50dvh) * var(--sala-aspect, 1.3333)));
   aspect-ratio: var(--sala-aspect, 1.3333);
   overflow: hidden;
   touch-action: none;
