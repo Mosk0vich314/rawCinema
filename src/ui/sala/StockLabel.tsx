@@ -1,4 +1,4 @@
-// The label of the film stock in the centre of the strip: the box label of a stock from the shelf.
+// The label of the film stock on the photo: the box label of a stock picked on the shelf, shown in the card's place.
 
 import type { CSSProperties } from 'react'
 import type { Look } from '../../domain/look/look'

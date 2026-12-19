@@ -413,9 +413,14 @@
   outline-color: var(--sala-accent);
 }
 
-/* A stock from the shelf is on the photo: the strip stays where it was, dimmer, no frame highlighted. */
+/* A stock from the shelf is on the photo: the strip stays where it was, clearly dimmer than its unselected frames,
+ * titles too, no frame highlighted. */
 .sala-strip-dimmed .sala-strip-thumb {
-  opacity: 0.45;
+  opacity: 0.3;
+}
+
+.sala-strip-dimmed .sala-strip-title {
+  opacity: 0.5;
 }
 
 .sala-strip-canvas {
@@ -602,7 +607,8 @@
   list-style: none;
 }
 
-.sala-shelf-box {
+/* Under .sala-shelf so that it outweighs the plain `.sala button` reset (no border, padding or background). */
+.sala-shelf .sala-shelf-box {
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
@@ -613,17 +619,17 @@
   overflow: hidden;
   border: 1px solid var(--sala-line);
   border-radius: 3px;
-  background: #141311;
+  background: var(--sala-bg);
   color: var(--sala-text);
   text-align: left;
   cursor: pointer;
 }
 
-.sala-shelf-box[aria-current='true'] {
+.sala-shelf .sala-shelf-box[aria-current='true'] {
   border-color: var(--sala-accent);
 }
 
-.sala-shelf-box:focus-visible {
+.sala-shelf .sala-shelf-box:focus-visible {
   outline: 2px solid var(--sala-accent);
   outline-offset: 1px;
 }
@@ -646,7 +652,7 @@
   font: 600 12px/1.25 var(--sala-serif);
 }
 
-/* The label of the stock in the centre of the strip. */
+/* The label of the stock on the photo, in the card's place. */
 .sala-label {
   display: flex;
   margin: 12px 18px 8px;
