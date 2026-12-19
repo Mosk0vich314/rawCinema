@@ -1,6 +1,6 @@
 # rawCinema — the film shelf ("scaffale delle pellicole")
 
-Date: 2026-12-19. Status: awaiting the user's approval. Mockup: `docs/design/stage2/09-scaffale.html` (variant A,
+Date: 2026-12-19. Status: approved by the user on 2026-12-19. Mockup: `docs/design/stage2/09-scaffale.html` (variant A,
 chosen by the user).
 
 ## Intent
