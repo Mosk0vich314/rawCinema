@@ -15,6 +15,7 @@ import type { Look } from '../../domain/look/look'
 import type { WhiteBalance } from '../sala/usePhotoSession'
 import { BandsPanel } from './BandsPanel'
 import { CurvePanel } from './CurvePanel'
+import { FilmPanel, type FilmProfile } from './FilmPanel'
 import { GradePanel } from './GradePanel'
 import { SliderList } from './SliderList'
 import { ThemedSlider } from './ThemedSlider'
@@ -30,6 +31,8 @@ export interface BancoProps {
   whiteBalance: WhiteBalance | null
   /** The white balance the camera recorded; null without a camera profile, and then the two sliders are disabled. */
   asShot: WhiteBalance | null
+  /** The film profiles the user has imported, for the Pellicola section. */
+  profiles: FilmProfile[]
   onDraft(next: Draft): void
   onWhiteBalance(wb: WhiteBalance | null): void
   onSave(): void
@@ -105,7 +108,7 @@ function WhiteBalanceRows({ whiteBalance, asShot, onWhiteBalance }: Pick<BancoPr
   )
 }
 
-type PanelProps = Pick<BancoProps, 'draft' | 'base' | 'onDraft' | 'whiteBalance' | 'asShot' | 'onWhiteBalance'>
+type PanelProps = Pick<BancoProps, 'draft' | 'base' | 'profiles' | 'onDraft' | 'whiteBalance' | 'asShot' | 'onWhiteBalance'>
 
 function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
   const list = { draft: p.draft, base: p.base, onDraft: p.onDraft }
@@ -147,13 +150,12 @@ function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
       return <CurvePanel {...list} />
     case 'viraggio':
       return <GradePanel {...list} />
-    default:
-      // Pellicola comes with the next task.
-      return null
+    case 'pellicola':
+      return <FilmPanel draft={p.draft} base={p.base} profiles={p.profiles} onDraft={p.onDraft} />
   }
 }
 
-export function Banco({ draft, base, notes, whiteBalance, asShot, onDraft, onWhiteBalance, onSave, onDiscard, onClose }: BancoProps) {
+export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDraft, onWhiteBalance, onSave, onDiscard, onClose }: BancoProps) {
   const [section, setSection] = useState<SectionId>(rememberedSection)
   const [confirming, setConfirming] = useState(false)
   const tabRefs = useRef(new Map<SectionId, HTMLButtonElement>())
@@ -238,6 +240,7 @@ export function Banco({ draft, base, notes, whiteBalance, asShot, onDraft, onWhi
           section={section}
           draft={draft}
           base={base}
+          profiles={profiles}
           onDraft={onDraft}
           whiteBalance={whiteBalance}
           asShot={asShot}

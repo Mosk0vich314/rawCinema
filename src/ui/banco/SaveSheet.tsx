@@ -1,0 +1,170 @@
+// The sheet that saves a look: the card text to fill in and the ways to keep the draft (a new look, an update of the
+// base, going back to the imported record, deleting a look of the user's). It rises from the bottom like the reel
+// sheet (../sala/ReelSheet.tsx); the sala opens it and carries out the action it reports.
+
+import { useEffect, useRef, useState } from 'react'
+import type { Draft } from '../../domain/banco/draft'
+import type { Look } from '../../domain/look/look'
+import '../sala/sala.css'
+import './banco.css'
+
+type Card = Draft['card']
+
+export type SaveAction =
+  | { kind: 'new'; card: Card }
+  | { kind: 'update'; card: Card }
+  | { kind: 'restore' }
+  | { kind: 'delete' }
+
+const YEAR_MIN = 1888
+const YEAR_MAX = 2100
+
+/** The year typed, null when empty, or undefined when it is not a whole year in range. */
+function parseYear(text: string): number | null | undefined {
+  const t = text.trim()
+  if (t === '') return null
+  if (!/^\d{4}$/.test(t)) return undefined
+  const year = Number(t)
+  return year >= YEAR_MIN && year <= YEAR_MAX ? year : undefined
+}
+
+type Question = 'restore' | 'delete' | null
+
+export function SaveSheet(props: {
+  draft: Draft
+  base: Look | null
+  onAction(a: SaveAction): void
+  onClose(): void
+}) {
+  const { draft, base, onAction, onClose } = props
+  const [title, setTitle] = useState(draft.card.title)
+  const [year, setYear] = useState(draft.card.year === null ? '' : String(draft.card.year))
+  const [cinematographer, setCinematographer] = useState(draft.card.cinematographer)
+  const [director, setDirector] = useState(draft.card.director)
+  const [description, setDescription] = useState(draft.card.description)
+  const [question, setQuestion] = useState<Question>(null)
+  const titleRef = useRef<HTMLInputElement>(null)
+  const keepRef = useRef<HTMLButtonElement>(null)
+  const restoreRef = useRef<HTMLButtonElement>(null)
+  const deleteRef = useRef<HTMLButtonElement>(null)
+  const asked = useRef<Question>(null)
+  // The latest onClose without re-attaching the listener at every render.
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') closeRef.current()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [])
+
+  useEffect(() => {
+    titleRef.current?.focus()
+  }, [])
+
+  // The question takes the place of the button: the focus goes to the safe answer, and back to the button after it.
+  useEffect(() => {
+    if (question) keepRef.current?.focus()
+    else if (asked.current === 'restore') restoreRef.current?.focus()
+    else if (asked.current === 'delete') deleteRef.current?.focus()
+    asked.current = question
+  }, [question])
+
+  const parsedYear = parseYear(year)
+  const yearInvalid = parsedYear === undefined
+  const canSave = title.trim() !== '' && !yearInvalid
+  const card = (): Card => ({
+    title: title.trim(),
+    year: parsedYear ?? null,
+    cinematographer: cinematographer.trim(),
+    director: director.trim(),
+    description: description.trim(),
+  })
+
+  const canRestore = Boolean(base?.importedOriginal)
+  const canDelete = base?.origin === 'created'
+
+  return (
+    <div className="sala-sheet-backdrop" data-testid="banco-save-backdrop" onClick={onClose}>
+      <div
+        className="sala-sheet banco-save-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Salva il look"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <h2 className="sala-sheet-title">Salva il look</h2>
+        <div className="banco-save-body">
+          <label className="banco-field">
+            <span>Titolo</span>
+            <input ref={titleRef} type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
+          </label>
+          <label className="banco-field">
+            <span>Anno</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              value={year}
+              aria-invalid={yearInvalid}
+              aria-describedby={yearInvalid ? 'banco-year-error' : undefined}
+              onChange={(e) => setYear(e.target.value)}
+            />
+          </label>
+          {yearInvalid && (
+            <p id="banco-year-error" className="banco-field-error">
+              Anno non valido
+            </p>
+          )}
+          <label className="banco-field">
+            <span>Fotografia</span>
+            <input type="text" value={cinematographer} onChange={(e) => setCinematographer(e.target.value)} />
+          </label>
+          <label className="banco-field">
+            <span>Regia</span>
+            <input type="text" value={director} onChange={(e) => setDirector(e.target.value)} />
+          </label>
+          <label className="banco-field">
+            <span>Note</span>
+            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+          </label>
+
+          <button type="button" className="banco-save-primary" disabled={!canSave} onClick={() => onAction({ kind: 'new', card: card() })}>
+            Salva come nuovo look
+          </button>
+          {base && (
+            <button type="button" className="banco-save-secondary" disabled={!canSave} onClick={() => onAction({ kind: 'update', card: card() })}>
+              Aggiorna «{base.title}»
+            </button>
+          )}
+
+          {question ? (
+            <div className="banco-save-confirm" role="group" aria-label="Conferma">
+              <span>{question === 'restore' ? "Tornare al look com'era all'importazione?" : 'Eliminare questo look?'}</span>
+              <button type="button" onClick={() => onAction({ kind: question })}>
+                {question === 'restore' ? 'Ripristina' : 'Elimina'}
+              </button>
+              <button type="button" ref={keepRef} onClick={() => setQuestion(null)}>
+                Tieni
+              </button>
+            </div>
+          ) : (
+            <>
+              {canRestore && (
+                <button type="button" className="banco-save-secondary" ref={restoreRef} onClick={() => setQuestion('restore')}>
+                  Ripristina l'originale
+                </button>
+              )}
+              {canDelete && (
+                <button type="button" className="banco-save-danger" ref={deleteRef} onClick={() => setQuestion('delete')}>
+                  Elimina questo look
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}

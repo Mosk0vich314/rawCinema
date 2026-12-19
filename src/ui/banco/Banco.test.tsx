@@ -37,6 +37,7 @@ function setup(over: Partial<BancoProps> = {}) {
     notes: [],
     whiteBalance: null,
     asShot,
+    profiles: [{ uuid: 'p', name: 'Pellicola Tre', group: 'Negativi' }],
     onDraft: vi.fn(),
     onWhiteBalance: vi.fn(),
     onSave: vi.fn(),
@@ -250,10 +251,13 @@ describe('Banco', () => {
   })
 
   describe('tabs', () => {
-    it('leaves the section of Task 10 with an empty panel for now', () => {
+    it('mounts the film panel in Pellicola', () => {
       setup()
       fireEvent.click(screen.getByRole('tab', { name: 'Pellicola' }))
-      expect(screen.getByRole('tabpanel')).toBeEmptyDOMElement()
+      const panel = within(screen.getByRole('tabpanel'))
+      expect(panel.getByRole('slider', { name: 'Quantità' })).toBeInTheDocument()
+      expect(panel.getByRole('button', { name: 'Nessuna pellicola' })).toBeInTheDocument()
+      expect(panel.getByRole('button', { name: 'Pellicola Tre' })).toHaveAttribute('aria-current', 'true')
     })
 
     it('mounts the panels of Bande, Curve and Viraggio', () => {
