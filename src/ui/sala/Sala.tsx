@@ -154,22 +154,27 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /**
    * Shows the stored looks: the remembered reel (or, with toItsReel, the reel holding lookId) centred on lookId's frame
    * ("Originale" when it is not there); apply puts that frame's look on the photo at once. When lookId is the stock on
-   * the photo and the shelf still holds it, the stock stays on, as stored now, and the centre stays where it was.
+   * the photo: if the shelf still holds it, the stock stays on, as stored now, and the centre stays where it was; if it
+   * is still stored but no longer on the shelf (its family became a reel), its reel is shown centred on it and it is
+   * applied.
    */
   function showLooks(all: Look[], lookId: string | null, options: { toItsReel?: boolean; apply?: boolean } = {}): void {
     const next = reelsOf(all)
     let index = startReel(next, rememberedReel())
-    const its = options.toItsReel && lookId !== null ? next.findIndex((r) => r.looks.some((l) => l.id === lookId)) : -1
+    const onStock = lookId !== null && stockRef.current?.id === lookId
+    const kept = onStock ? (shelfOf(all).flatMap((f) => f.looks).find((l) => l.id === lookId) ?? null) : null
+    const moved = onStock && !kept && all.some((l) => l.id === lookId)
+    const its = (options.toItsReel || moved) && lookId !== null ? next.findIndex((r) => r.looks.some((l) => l.id === lookId)) : -1
     if (its !== -1) index = its
-    const kept = stockRef.current?.id === lookId ? (shelfOf(all).flatMap((f) => f.looks).find((l) => l.id === lookId) ?? null) : null
-    const frame = kept ? Math.min(centreRef.current, framesOf(next[index] ?? null).length - 1) : frameOfLook(next[index] ?? null, lookId)
+    const nextFrames = framesOf(next[index] ?? null)
+    const frame = kept ? Math.min(centreRef.current, nextFrames.length - 1) : frameOfLook(next[index] ?? null, lookId)
     setLooks(all)
     setLoaded(true)
     setReelIndex(index)
     setCentre(frame)
     setStock(kept)
     if (kept) setApplied(kept)
-    else if (options.apply) setApplied(framesOf(next[index] ?? null)[frame] ?? null)
+    else if (options.apply || moved) setApplied(nextFrames[frame] ?? null)
   }
 
   useEffect(() => {

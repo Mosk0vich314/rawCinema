@@ -66,6 +66,17 @@ describe('isReelGroup', () => {
   it('is true when one look was created in the app, even with no year', () => {
     expect(isReelGroup([undated('a'), undated('b', { origin: 'created' })])).toBe(true)
   })
+
+  it('counts an imported look by the year of its imported record, not by a year typed in the app', () => {
+    const typed = undated('b', { year: 1990, modifiedInApp: true, importedOriginal: undated('b') })
+    expect(isReelGroup([undated('a'), typed])).toBe(false)
+    const cleared = undated('c', { year: null, modifiedInApp: true, importedOriginal: undated('c', { year: 1990 }) })
+    expect(isReelGroup([undated('a'), cleared])).toBe(true)
+  })
+
+  it('counts a created look as before, whatever its year', () => {
+    expect(isReelGroup([undated('a'), undated('b', { origin: 'created', year: 1990 })])).toBe(true)
+  })
 })
 
 describe('reelsOf and shelf families', () => {

@@ -11,9 +11,12 @@ export const OTHER_REEL = 'Altri look'
 
 /**
  * A group is a cinema reel when one of its looks carries a year (the user's cinema looks) or was created in the app.
- * Every other group of imported looks is a family of film stocks, shown on the shelf (see shelf.ts).
+ * An imported look counts by the year of its imported record, so a year typed onto a stock in the banco ("Aggiorna")
+ * does not turn its family into a reel. Every other group of imported looks is a family of film stocks, shown on the
+ * shelf (see shelf.ts).
  */
-export const isReelGroup = (looks: Look[]): boolean => looks.some((l) => l.year !== null || l.origin === 'created')
+export const isReelGroup = (looks: Look[]): boolean =>
+  looks.some((l) => l.origin === 'created' || (l.importedOriginal ?? l).year !== null)
 
 /** groupLooks order, reel groups only; the group '' is named OTHER_REEL; corrections are left out; no empty reel. */
 export function reelsOf(looks: Look[]): Reel[] {

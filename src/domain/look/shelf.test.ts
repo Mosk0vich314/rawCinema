@@ -64,6 +64,15 @@ describe('shelfOf', () => {
     expect(new Set(shown).size).toBe(shown.length)
   })
 
+  it('keeps on the shelf a family whose stock got a year typed in the app', () => {
+    const aurora = makeLook({ id: 'f-a1', title: 'Aurora 200', group: 'Famiglia A' })
+    const updated = { ...aurora, year: 1990, modifiedInApp: true, importedOriginal: aurora }
+    const looks = [updated, makeLook({ id: 'f-a2', title: 'Zefiro 800', group: 'Famiglia A' })]
+    expect(shelfOf(looks).map((f) => f.name)).toEqual(['Famiglia A'])
+    expect(shelfOf(looks)[0].looks.map((l) => l.id)).toEqual(['f-a1', 'f-a2'])
+    expect(reelsOf(looks)).toEqual([])
+  })
+
   it('gives no families for an empty library', () => {
     expect(shelfOf([])).toEqual([])
   })

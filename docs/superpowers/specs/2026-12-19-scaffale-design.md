@@ -43,7 +43,9 @@ change, either on a reel or on the shelf.
 
 **Reel or family** [call]. A preset group is a reel when at least one of its looks carries a year or was created in
 the app (this is the rule `groupLooks` already uses to put the cinema groups first); every other group is a family
-of the shelf. Corrections stay out of both, as today. `reelsOf` returns only reels; a new `shelfOf(looks)` returns
+of the shelf. An imported look counts by the year of its imported record (`importedOriginal`, when it has one), so a
+year typed onto a stock through the banco's "Aggiorna" does not turn its family into a reel. Corrections stay out of
+both, as today. `reelsOf` returns only reels; a new `shelfOf(looks)` returns
 the families, by name, each with its looks by title.
 
 **Bottom bar.** With a photo open: reel button, "Scaffale", "Banco", "Esporta". "Scaffale" is absent while the

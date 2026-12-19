@@ -1439,6 +1439,85 @@ describe('Sala with the shelf', () => {
     await waitApplied()
   })
 
+  it('keeps the stock under its label and its family on the shelf after "Aggiorna" with a year typed', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openOnStock(aurora)
+    await enterBanco()
+    await moveExposure(1.5)
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.change(within(sheet).getByLabelText('Anno'), { target: { value: '1990' } })
+    fireEvent.change(within(sheet).getByLabelText('Note'), { target: { value: 'Grana nuova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Aggiorna «Aurora 200»' }))
+    await waitFor(async () =>
+      expect((await db.getLooks()).find((l) => l.id === aurora.id)).toMatchObject({ year: 1990, modifiedInApp: true, description: 'Grana nuova' }),
+    )
+    // Settles after the screen's own reading of the looks that follows the write.
+    await act(async () => {
+      await db.getLooks()
+    })
+    expect(screen.getByRole('tablist', { name: 'Sezioni del banco' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Aurora 200' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(await within(label()).findByText('Grana nuova')).toBeInTheDocument()
+    expect(labelTitle()).toBe('Aurora 200')
+    expect(selectedOptions()).toHaveLength(0)
+    fireEvent.click(shelfButton())
+    const shelf = screen.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+    expect(within(shelf).getAllByRole('button').map((b) => b.textContent)).toEqual(['Aurora 200', 'Mistral 400'])
+    expect(within(shelf).getByRole('button', { name: 'Aurora 200' })).toHaveAttribute('aria-current', 'true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(reelButton())
+    const reels = screen.getByRole('dialog', { name: 'Bobine' })
+    expect(within(reels).getAllByRole('button').map((b) => b.querySelector('.sala-sheet-name')?.textContent)).toEqual(['Bobina di prova'])
+  })
+
+  it('keeps the label and shows the stored copy after "Ripristina l\'originale" on a modified stock', async () => {
+    const { uno, due, aurora, mistral } = shelfLibrary()
+    const modified: Look = { ...aurora, year: 1990, modifiedInApp: true, settings: { values: { Exposure2012: 3 }, flags: {}, curves: {} }, importedOriginal: aurora }
+    await db.putLooks([uno, due, modified, mistral])
+    render(<Sala />)
+    await openOnStock(modified)
+    await enterBanco()
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.click(within(sheet).getByRole('button', { name: "Ripristina l'originale" }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Ripristina' }))
+    await waitFor(async () =>
+      expect((await db.getLooks()).find((l) => l.id === aurora.id)).toMatchObject({ modifiedInApp: false, year: null, settings: aurora.settings }),
+    )
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(aurora)))
+    expect(screen.getByRole('tablist', { name: 'Sezioni del banco' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Aurora 200' })).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(labelTitle()).toBe('Aurora 200')
+    expect(selectedOptions()).toHaveLength(0)
+    await waitApplied()
+    expect(drawn().at(-1)).toEqual(await recipeOf(aurora))
+  })
+
+  it('shows a stock on its reel, applied, when an import turns its family into a reel', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    const { rerender } = render(<Sala libraryVersion={0} />)
+    await openOnStock(aurora)
+    const dated: Look = { ...aurora, year: 1995 }
+    await db.putLook(dated)
+    rerender(<Sala libraryVersion={1} />)
+    await screen.findByRole('button', { name: 'Famiglia di prova' })
+    expect(screen.queryByRole('region', { name: 'Etichetta della pellicola' })).toBeNull()
+    expect(cardTitle()).toBe('Aurora 200')
+    expect(screen.getByRole('option', { name: 'Aurora 200' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(dated)))
+    await waitApplied()
+  })
+
   it('keeps the stock on another photo', async () => {
     const { all, aurora } = shelfLibrary()
     await db.putLooks(all)
