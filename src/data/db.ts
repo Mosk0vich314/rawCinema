@@ -2,6 +2,7 @@ import { openDB } from 'idb'
 import type { DBSchema, IDBPDatabase } from 'idb'
 import { isCorrection } from '../domain/look/look'
 import type { Look, LookSettings } from '../domain/look/look'
+import type { Draft } from '../domain/banco/draft'
 
 /** A film profile (an RNI "Look" settings file): its settings and the table still in Adobe's text encoding. */
 export interface StoredProfile {
@@ -23,10 +24,11 @@ interface RawCinemaDB extends DBSchema {
   profiles: { key: string; value: StoredProfile }
   looks: { key: string; value: Look }
   cameras: { key: string; value: StoredCamera }
+  drafts: { key: string; value: Draft }
 }
 
 const DB_NAME = 'rawcinema'
-const SCHEMA_VERSION = 1
+const SCHEMA_VERSION = 2
 
 let dbPromise: Promise<IDBPDatabase<RawCinemaDB>> | null = null
 let persistRequested = false
@@ -45,10 +47,16 @@ function requestPersistence(): void {
 function open(): Promise<IDBPDatabase<RawCinemaDB>> {
   requestPersistence()
   dbPromise ??= openDB<RawCinemaDB>(DB_NAME, SCHEMA_VERSION, {
-    upgrade(database) {
-      database.createObjectStore('profiles', { keyPath: 'uuid' })
-      database.createObjectStore('looks', { keyPath: 'id' })
-      database.createObjectStore('cameras', { keyPath: 'model' })
+    upgrade(database, oldVersion) {
+      // Each step only adds: the stores of earlier versions and their records stay as they are.
+      if (oldVersion < 1) {
+        database.createObjectStore('profiles', { keyPath: 'uuid' })
+        database.createObjectStore('looks', { keyPath: 'id' })
+        database.createObjectStore('cameras', { keyPath: 'model' })
+      }
+      if (oldVersion < 2) {
+        database.createObjectStore('drafts', { keyPath: 'key' })
+      }
     },
   })
   return dbPromise
@@ -85,6 +93,23 @@ export const db = {
     return (await open()).getAll('looks')
   },
   putLooks: (looks: Look[]): Promise<void> => putAll('looks', looks),
+  async putLook(look: Look): Promise<void> {
+    await (await open()).put('looks', look)
+  },
+  /** Removes one look; an unknown id is not an error. */
+  async deleteLook(id: string): Promise<void> {
+    await (await open()).delete('looks', id)
+  },
+  async getDrafts(): Promise<Draft[]> {
+    return (await open()).getAll('drafts')
+  },
+  async putDraft(d: Draft): Promise<void> {
+    await (await open()).put('drafts', d)
+  },
+  /** Removes one draft; an unknown key is not an error. */
+  async deleteDraft(key: string): Promise<void> {
+    await (await open()).delete('drafts', key)
+  },
   async putCamera(camera: StoredCamera): Promise<void> {
     await (await open()).put('cameras', camera)
   },
