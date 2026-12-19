@@ -539,3 +539,142 @@
 .sala-readout p {
   margin: 0;
 }
+
+/* The shelf sheet: taller than the reel sheet; each family folds out into a grid of film boxes. --sala-spine is set
+ * on the family (hsl from the family name) and is the only saturated colour. */
+.sala-sheet.sala-shelf {
+  max-height: 80dvh;
+}
+
+.sala-shelf-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.sala-shelf-family > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  list-style: none;
+  cursor: pointer;
+  font-size: 12px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--sala-accent);
+}
+
+.sala-shelf-family > summary::-webkit-details-marker {
+  display: none;
+}
+
+.sala-shelf-family > summary:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: -2px;
+}
+
+.sala-shelf-family-count {
+  flex: none;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  text-transform: none;
+  color: var(--sala-muted);
+}
+
+.sala-shelf-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 0 0 10px;
+  padding: 0;
+  list-style: none;
+}
+
+.sala-shelf-box {
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  min-height: 56px;
+  padding: 0 0 7px;
+  overflow: hidden;
+  border: 1px solid var(--sala-line);
+  border-radius: 3px;
+  background: #141311;
+  color: var(--sala-text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.sala-shelf-box[aria-current='true'] {
+  border-color: var(--sala-accent);
+}
+
+.sala-shelf-box:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: 1px;
+}
+
+.sala-shelf-spine {
+  display: block;
+  flex: none;
+  height: 9px;
+  margin-bottom: 6px;
+  background: var(--sala-spine);
+}
+
+.sala-shelf-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  padding: 0 7px;
+  overflow: hidden;
+  font: 600 12px/1.25 var(--sala-serif);
+}
+
+/* The label of the stock in the centre of the strip. */
+.sala-label {
+  display: flex;
+  margin: 12px 18px 8px;
+  overflow: hidden;
+  border: 1px solid var(--sala-line);
+  border-radius: 3px;
+}
+
+.sala-label-spine {
+  flex: none;
+  width: 10px;
+  background: var(--sala-spine);
+}
+
+.sala-label-text {
+  flex: 1;
+  min-width: 0;
+  padding: 8px 12px 10px;
+}
+
+.sala-label-title {
+  margin: 0;
+  font: 600 21px/1.2 var(--sala-serif);
+  color: var(--sala-text);
+}
+
+.sala-label-family {
+  margin: 2px 0 0;
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sala-muted);
+}
+
+.sala-label-profile {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--sala-text);
+}
