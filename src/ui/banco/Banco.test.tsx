@@ -3,7 +3,7 @@ import { SECTIONS } from '../../domain/banco/controls'
 import { draftOf, editValue, type Draft } from '../../domain/banco/draft'
 import { TEMPERATURE_RANGE } from '../../domain/dcp/cameraTransform'
 import type { Look } from '../../domain/look/look'
-import { Banco, resetRememberedSection, type BancoProps } from './Banco'
+import { Banco, BancoTopBar, resetRememberedSection, type BancoProps } from './Banco'
 
 const NOW = '2026-12-19T00:00:00.000Z'
 
@@ -30,8 +30,20 @@ function look(fields: Partial<Look> = {}): Look {
 const base = look()
 const asShot = { temperature: 5850, tint: 12 }
 
-function setup(over: Partial<BancoProps> = {}) {
-  const props: BancoProps = {
+/** The banco with its top bar, as the sala places them (the photo between them is the sala's). */
+type Props = BancoProps & { onSave(): void; onClose(): void }
+
+function Both(p: Props) {
+  return (
+    <>
+      <BancoTopBar draft={p.draft} base={p.base} onClose={p.onClose} onSave={p.onSave} />
+      <Banco {...p} />
+    </>
+  )
+}
+
+function setup(over: Partial<Props> = {}) {
+  const props: Props = {
     draft: draftOf(base, NOW),
     base,
     notes: [],
@@ -45,8 +57,8 @@ function setup(over: Partial<BancoProps> = {}) {
     onClose: vi.fn(),
     ...over,
   }
-  const view = render(<Banco {...props} />)
-  return { props, ...view, rerender: (next: Partial<BancoProps> = {}) => view.rerender(<Banco {...props} {...next} />) }
+  const view = render(<Both {...props} />)
+  return { props, ...view, rerender: (next: Partial<Props> = {}) => view.rerender(<Both {...props} {...next} />) }
 }
 
 function changed(): Draft {

@@ -1,6 +1,7 @@
-// The banco di sviluppo: the editor's own component. It draws the top bar, the section tabs, the panel of the chosen
-// section and the bottom bar, and nothing of the photo: the sala keeps the photo above it. The draft it edits comes in
-// by props and every change goes out through onDraft (or onWhiteBalance, which belongs to the photo, not to the look).
+// The banco di sviluppo: the editor's own components. BancoTopBar is the bar above the photo ("‹ Sala", the title,
+// "Salva"); Banco draws what is below the photo: the section tabs, the panel of the chosen section and the bottom bar.
+// The sala places the two around its photo. The draft comes in by props and every change goes out through onDraft (or
+// onWhiteBalance, which belongs to the photo, not to the look).
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { SECTIONS, controlsOf, type Control, type SectionId } from '../../domain/banco/controls'
@@ -35,9 +36,28 @@ export interface BancoProps {
   profiles: FilmProfile[]
   onDraft(next: Draft): void
   onWhiteBalance(wb: WhiteBalance | null): void
-  onSave(): void
   onDiscard(): void
-  onClose(): void
+}
+
+/** Whether the draft differs from its saved look in anything, the card text included. */
+const draftChanged = (draft: Draft, base: Look | null): boolean => isChanged(draft, base) || cardDiffers(draft, base)
+
+/** The banco's top bar: back to the sala, the look's title marked once anything differs, and "Salva". */
+export function BancoTopBar({ draft, base, onClose, onSave }: { draft: Draft; base: Look | null; onClose(): void; onSave(): void }) {
+  return (
+    <header className="banco-top">
+      <button type="button" onClick={onClose}>
+        ‹ Sala
+      </button>
+      <h2 className="banco-title">
+        {draft.card.title || 'Originale'}
+        {draftChanged(draft, base) && <em> · modificato</em>}
+      </h2>
+      <button type="button" className="banco-save" onClick={onSave}>
+        Salva
+      </button>
+    </header>
+  )
 }
 
 const DEFAULT_SECTION: SectionId = 'luce'
@@ -155,7 +175,7 @@ function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
   }
 }
 
-export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDraft, onWhiteBalance, onSave, onDiscard, onClose }: BancoProps) {
+export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDraft, onWhiteBalance, onDiscard }: BancoProps) {
   const [section, setSection] = useState<SectionId>(rememberedSection)
   const [confirming, setConfirming] = useState(false)
   const tabRefs = useRef(new Map<SectionId, HTMLButtonElement>())
@@ -164,7 +184,7 @@ export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDr
   const wasConfirming = useRef(false)
 
   // The card text typed in the save sheet is part of the draft too: it counts as a change.
-  const changed = isChanged(draft, base) || cardDiffers(draft, base)
+  const changed = draftChanged(draft, base)
   const dots = changedSections(draft, base)
   // Nothing left to undo: the question goes, so that it does not come back by itself with the next edit.
   if (confirming && !changed) setConfirming(false)
@@ -201,19 +221,6 @@ export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDr
 
   return (
     <div className="banco">
-      <div className="banco-top">
-        <button type="button" onClick={onClose}>
-          ‹ Sala
-        </button>
-        <h2 className="banco-title">
-          {draft.card.title || 'Originale'}
-          {changed && <em> · modificato</em>}
-        </h2>
-        <button type="button" className="banco-save" onClick={onSave}>
-          Salva
-        </button>
-      </div>
-
       <div className="banco-tabs" role="tablist" aria-label="Sezioni del banco">
         {SECTIONS.map((s) => (
           <button

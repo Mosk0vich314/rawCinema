@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { ChangeEvent, ReactNode } from 'react'
 import { db } from '../../data/db'
 import { createDraftRecipes, createLookRecipes, NO_LOOK, type LookRecipe } from '../../data/lookRecipes'
-import { asNewLook, asUpdate, cardDiffers, draftOf, isChanged, lookOfDraft, ORIGINALE, restoreOriginal } from '../../domain/banco/draft'
+import { cardDiffers, draftOf, isChanged, lookOfDraft, ORIGINALE } from '../../domain/banco/draft'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { Look } from '../../domain/look/look'
 import { frameOfLook, framesOf, reelsOf, startReel } from '../../domain/look/reels'
@@ -15,14 +15,14 @@ import { scaleRecipe } from '../../domain/recipe/variants'
 import type { SourceImage } from '../../engine/gl/renderer'
 import { frameSize, reduceFraming } from '../../engine/thumb/reduce'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
-import { Banco } from '../banco/Banco'
+import { Banco, BancoTopBar } from '../banco/Banco'
 import { SaveSheet, type SaveAction } from '../banco/SaveSheet'
 import { FilmStrip } from './FilmStrip'
 import { LookCard } from './LookCard'
 import { PhotoStage } from './PhotoStage'
 import { Readout } from './Readout'
 import { ReelSheet } from './ReelSheet'
-import { useBanco } from './useBanco'
+import { saveFromBanco, useBanco } from './useBanco'
 import { useDrafts } from './useDrafts'
 import { useEditedLook } from './useEditedLook'
 import { messageOf, usePhotoSession, type WhiteBalance } from './usePhotoSession'
@@ -105,8 +105,6 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const banco = bancoMode.open
   /** The white balance was changed in this visit to the banco: the strip follows it on leaving. */
   const wbChangedRef = useRef(false)
-  /** The animation frame that redraws the photo after a white-balance change, 0 when none waits. */
-  const wbFrameRef = useRef(0)
 
   // Another photo: Intensità back to 100 and the frames in its aspect, before anything draws it.
   const [seenPhoto, setSeenPhoto] = useState(photo)
@@ -265,7 +263,6 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       const strip = stripRef.current
       stripRef.current = null
       strip?.destroy()
-      cancelAnimationFrame(wbFrameRef.current)
     },
     [],
   )
@@ -296,8 +293,6 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     () => (banco ? onStage.lookRecipe.recipe : scaleRecipe(onStage.lookRecipe.recipe, intensity / 100)),
     [onStage, intensity, banco],
   )
-  const stageRecipeRef = useRef(stageRecipe)
-  stageRecipeRef.current = stageRecipe
   /** A press in the banco shows the saved look: what the edits changed. */
   const savedCompare = useMemo(() => ({ recipe: shown.lookRecipe.recipe, label: 'Prima' }), [shown])
   /** The draft the banco edits: the stored one, or a fresh copy of the look until the first change makes it a draft. */
@@ -321,41 +316,21 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     wbChangedRef.current = false
   }
 
+  /** The photo session takes the new camera; PhotoStage redraws what is on screen with it. */
   function onWhiteBalance(wb: WhiteBalance | null) {
     session.setWhiteBalance(wb)
     wbChangedRef.current = true
-    if (wbFrameRef.current) return
-    wbFrameRef.current = requestAnimationFrame(() => {
-      wbFrameRef.current = 0
-      session.draw(stageRecipeRef.current)
-    })
   }
 
   async function onSaveAction(action: SaveAction) {
     bancoMode.closeSave()
     setLookError(null)
-    const base = applied
-    const now = new Date().toISOString()
     try {
-      if (action.kind === 'new') {
-        const look = asNewLook({ ...bancoDraft, card: action.card }, base, crypto.randomUUID(), now)
-        await db.putLook(look)
-        drafts.drop(appliedKey)
-        showLooks(await db.getLooks(), look.id, { toItsReel: true, apply: true })
-        bancoMode.close()
-        return
-      }
-      if (!base) return // the sheet offers only a new look from "Originale"
-      if (action.kind === 'delete') {
-        await db.deleteLook(base.id)
-        drafts.drop(appliedKey)
-        showLooks(await db.getLooks(), null, { apply: true })
-        bancoMode.close()
-        return
-      }
-      await db.putLook(action.kind === 'update' ? asUpdate({ ...bancoDraft, card: action.card }, base, now) : restoreOriginal(base, now))
+      const outcome = await saveFromBanco(action, bancoDraft, applied)
+      if (!outcome) return
       drafts.drop(appliedKey)
-      showLooks(await db.getLooks(), base.id, { apply: true })
+      showLooks(await db.getLooks(), outcome.lookId, { toItsReel: outcome.toItsReel, apply: true })
+      if (outcome.leave) bancoMode.close()
     } catch (e) {
       // The card text typed in the sheet is part of the work: it waits in the draft for the next try.
       if (action.kind === 'new' || action.kind === 'update') drafts.set({ ...bancoDraft, card: action.card })
@@ -426,8 +401,10 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   }, [libraryForced])
 
   return (
-    <div className={banco ? 'sala sala-banco' : 'sala'}>
-      {!banco && (
+    <div className="sala">
+      {banco ? (
+        <BancoTopBar draft={bancoDraft} base={applied} onClose={bancoMode.close} onSave={bancoMode.openSave} />
+      ) : (
         <header className="sala-top">
           {photo ? (
             <button type="button" aria-label="Apri un'altra foto" disabled={busy !== null} onClick={openPicker}>
@@ -468,9 +445,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             profiles={bancoMode.profiles}
             onDraft={drafts.set}
             onWhiteBalance={onWhiteBalance}
-            onSave={bancoMode.openSave}
             onDiscard={() => drafts.drop(appliedKey)}
-            onClose={bancoMode.close}
           />
           {bancoMode.saveOpen && (
             <SaveSheet

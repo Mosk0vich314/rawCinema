@@ -4,7 +4,8 @@
  *
  * The screen is a column .sala holding, top to bottom: .sala-top, the photo, the strip, .sala-scroll (the card with
  * the status lines above it, or the reel and the library while no photo is open), .sala-intensity and
- * .sala-bottom. Only .sala-scroll shrinks, and it scrolls inside itself; nothing else ever scrolls.
+ * .sala-bottom. Only .sala-scroll shrinks, and it scrolls inside itself; nothing else ever scrolls. In the banco the
+ * column is .banco-top, the photo and .banco (../banco/banco.css), whose panel is then the only part that scrolls.
  */
 
 :root {

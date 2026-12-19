@@ -747,6 +747,77 @@ describe('Sala with the banco', () => {
     expect(screen.getByRole('img', { name: 'Foto: DSC01985.ARW' })).toBeVisible()
   })
 
+  it('puts the banco top bar above the photo, and the sections below it', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    const back = screen.getByRole('button', { name: '‹ Sala' })
+    const photo = screen.getByRole('img', { name: 'Foto: DSC01985.ARW' })
+    const tabs = screen.getByRole('tablist', { name: 'Sezioni del banco' })
+    expect(back.compareDocumentPosition(photo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Salva' }).compareDocumentPosition(photo) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(photo.compareDocumentPosition(tabs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('pushes a history entry on entering, and stores no draft when nothing changed', async () => {
+    const push = vi.spyOn(history, 'pushState')
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    await enterBanco()
+    expect(push).toHaveBeenCalledWith({ banco: true }, '')
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(cardTitle()).toBe('Uno')
+    await new Promise((r) => setTimeout(r, 450)) // longer than the delay of a draft write
+    expect(await db.getDrafts()).toEqual([])
+  })
+
+  it('replaces a banco history entry left over from a discarded page', async () => {
+    history.pushState({ banco: true }, '')
+    render(<Sala />)
+    expect(history.state).toBeNull()
+  })
+
+  it('does not go back a second time when the banco was left while a save was being written', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    await moveExposure(1)
+    let finish: () => void = () => {}
+    vi.spyOn(db, 'putLook').mockImplementation(() => new Promise<void>((resolve) => (finish = resolve)))
+    const back = vi.spyOn(history, 'back')
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.change(within(sheet).getByLabelText('Titolo'), { target: { value: 'Prova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
+    act(() => {
+      window.dispatchEvent(new PopStateEvent('popstate'))
+    })
+    expect(screen.queryByRole('tablist')).toBeNull()
+    await act(async () => finish())
+    await screen.findByRole('option', { name: 'Prova' }).catch(() => {})
+    expect(back).not.toHaveBeenCalled()
+  })
+
+  it('keeps the "Prima" comparison on the photo while the white balance moves under a press', async () => {
+    await db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes: buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard' })) })
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    const saved = await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    fireEvent.pointerDown(document.querySelector('.sala-canvas')!)
+    expect(drawn().at(-1)).toEqual(saved)
+    const draws = renderer.render.mock.calls.length
+    fireEvent.change(screen.getByRole('slider', { name: 'Temperatura' }), { target: { value: '300' } })
+    await waitFor(() => expect(renderer.render.mock.calls.length).toBeGreaterThan(draws))
+    expect(drawn().at(-1)).toEqual(saved)
+    expect(screen.getByText('Prima')).toBeInTheDocument()
+  })
+
   it('draws a moved slider once, at full strength and without a dip', async () => {
     const uno = look('a', 'Uno', 1970)
     await db.putLooks([uno])

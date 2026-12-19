@@ -91,8 +91,9 @@
 
 
 /*
- * The banco itself (Banco.tsx): top bar, section tabs, the scrolling panel, notes and the bottom bar. A column that
- * fills the space the sala gives it; only .banco-panel scrolls.
+ * The banco itself (Banco.tsx): section tabs, the scrolling panel, notes and the bottom bar, a column that fills the
+ * space the sala gives it below the photo; only .banco-panel scrolls. Its top bar (BancoTopBar) sits above the photo,
+ * among the sala's own rows, so its buttons take the sala's button style.
  */
 
 .banco {
@@ -153,7 +154,7 @@
   color: var(--sala-accent);
 }
 
-.banco .banco-save {
+.banco-top .banco-save {
   color: var(--sala-accent);
 }
 

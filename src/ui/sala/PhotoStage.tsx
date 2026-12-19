@@ -20,7 +20,9 @@ const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motio
  * prefers-reduced-motion, or with the same dipKey, the new picture simply replaces it. While the photo is pressed,
  * compare's recipe is drawn and its label shows (by default original, "Originale"); on release, cancel or leave,
  * recipe is drawn again, without a dip. When the session's WebGL context comes back, what should be on screen is drawn
- * again (compare's recipe while pressed, else recipe). maxHeight (a CSS length, default 50dvh) caps the photo's height.
+ * again (compare's recipe while pressed, else recipe), and so it is when the session's camera changes under the same
+ * photo (the white balance moved), at most once per animation frame. maxHeight (a CSS length, default 50dvh) caps the
+ * photo's height.
  */
 export function PhotoStage({
   session,
@@ -53,7 +55,11 @@ export function PhotoStage({
   // A restored context has lost its picture: draw again what should be on screen, with the latest props.
   const latestRef = useRef({ recipe, pressedRecipe })
   latestRef.current = { recipe, pressedRecipe }
-  session.onRestored(() => session.draw(pressedRef.current ? latestRef.current.pressedRecipe : latestRef.current.recipe))
+  const redraw = () => session.draw(pressedRef.current ? latestRef.current.pressedRecipe : latestRef.current.recipe)
+  session.onRestored(redraw)
+  /** The camera and preview last seen, and the animation frame of a redraw for a new camera (0: none waits). */
+  const cameraRef = useRef({ camera: session.camera, preview })
+  const cameraFrameRef = useRef(0)
 
   function endDip(): void {
     const dip = dipRef.current
@@ -108,7 +114,26 @@ export function PhotoStage({
     dipRef.current = current
   }
 
-  useEffect(() => endDip, [])
+  useEffect(
+    () => () => {
+      endDip()
+      cancelAnimationFrame(cameraFrameRef.current)
+    },
+    [],
+  )
+
+  // The same photo under another camera (the white balance moved): what is on screen is drawn again with it, the
+  // comparison too while the photo is pressed. A new photo is drawn by the effect below.
+  useEffect(() => {
+    const seen = cameraRef.current
+    cameraRef.current = { camera: session.camera, preview }
+    if (seen.camera === session.camera || seen.preview !== preview || !preview || cameraFrameRef.current) return
+    cameraFrameRef.current = requestAnimationFrame(() => {
+      cameraFrameRef.current = 0
+      redraw()
+    })
+    // redraw reads only refs and the session's draw, which reads refs.
+  }, [session.camera, preview])
 
   useEffect(() => {
     if (!preview) {
