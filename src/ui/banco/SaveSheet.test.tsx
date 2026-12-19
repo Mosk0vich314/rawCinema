@@ -19,11 +19,11 @@ describe('SaveSheet', () => {
     setup()
     const dialog = screen.getByRole('dialog', { name: 'Salva il look' })
     expect(dialog).toHaveAttribute('aria-modal', 'true')
-    expect(field('Titolo').value).toBe('Il deserto')
-    expect(field('Anno').value).toBe('1964')
-    expect(field('Fotografia').value).toBe('Operatore Uno')
-    expect(field('Regia').value).toBe('Regista Due')
-    expect(field('Note').value).toBe('Colori lavati, ombre profonde.')
+    expect(field('Titolo').value).toBe('Titolo di prova')
+    expect(field('Anno').value).toBe('1990')
+    expect(field('Fotografia').value).toBe('Operatore Inventato')
+    expect(field('Regia').value).toBe('Regista Inventato')
+    expect(field('Note').value).toBe('Note di prova.')
   })
 
   it('puts the focus on the title', () => {
@@ -41,7 +41,7 @@ describe('SaveSheet', () => {
     setup()
     fireEvent.change(field('Titolo'), { target: { value: '   ' } })
     expect(screen.getByRole('button', { name: 'Salva come nuovo look' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Aggiorna «Il deserto»' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Aggiorna «Titolo di prova»' })).toBeDisabled()
   })
 
   it('refuses a year that is not a number between 1888 and 2100', () => {
@@ -51,7 +51,7 @@ describe('SaveSheet', () => {
       expect(screen.getByText('Anno non valido')).toBeInTheDocument()
       expect(field('Anno')).toHaveAttribute('aria-invalid', 'true')
       expect(screen.getByRole('button', { name: 'Salva come nuovo look' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Aggiorna «Il deserto»' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Aggiorna «Titolo di prova»' })).toBeDisabled()
     }
     for (const good of ['1888', '2100', '']) {
       fireEvent.change(field('Anno'), { target: { value: good } })
@@ -62,7 +62,7 @@ describe('SaveSheet', () => {
 
   it('reports a new look with the card as edited', () => {
     const { onAction } = setup()
-    fireEvent.change(field('Titolo'), { target: { value: ' Il deserto, più caldo ' } })
+    fireEvent.change(field('Titolo'), { target: { value: ' Titolo di prova, più caldo ' } })
     fireEvent.change(field('Anno'), { target: { value: '1970' } })
     fireEvent.change(field('Fotografia'), { target: { value: 'Altro Operatore' } })
     fireEvent.change(field('Regia'), { target: { value: '' } })
@@ -71,17 +71,17 @@ describe('SaveSheet', () => {
     expect(onAction).toHaveBeenCalledTimes(1)
     expect(onAction).toHaveBeenCalledWith({
       kind: 'new',
-      card: { title: 'Il deserto, più caldo', year: 1970, cinematographer: 'Altro Operatore', director: '', description: 'Più calore.' },
+      card: { title: 'Titolo di prova, più caldo', year: 1970, cinematographer: 'Altro Operatore', director: '', description: 'Più calore.' },
     })
   })
 
   it('reports an update with an empty year as null', () => {
     const { onAction } = setup()
     fireEvent.change(field('Anno'), { target: { value: '' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Aggiorna «Il deserto»' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Aggiorna «Titolo di prova»' }))
     expect(onAction).toHaveBeenCalledWith({
       kind: 'update',
-      card: { title: 'Il deserto', year: null, cinematographer: 'Operatore Uno', director: 'Regista Due', description: 'Colori lavati, ombre profonde.' },
+      card: { title: 'Titolo di prova', year: null, cinematographer: 'Operatore Inventato', director: 'Regista Inventato', description: 'Note di prova.' },
     })
   })
 

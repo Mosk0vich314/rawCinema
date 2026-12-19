@@ -12,11 +12,11 @@ function look(fields: Partial<Look> = {}): Look {
     id: 'a',
     origin: 'imported',
     modifiedInApp: false,
-    title: 'Il deserto',
-    year: 1964,
-    cinematographer: 'Operatore Uno',
-    director: 'Regista Due',
-    description: 'Colori lavati, ombre profonde.',
+    title: 'Titolo di prova',
+    year: 1990,
+    cinematographer: 'Operatore Inventato',
+    director: 'Regista Inventato',
+    description: 'Note di prova.',
     profileUuid: 'p',
     profileName: 'Pellicola Tre',
     profileAmount: 1,
@@ -81,7 +81,7 @@ describe('Banco', () => {
 
   it('shows the title, marks a changed draft and calls the top bar actions', () => {
     const { props } = setup()
-    expect(screen.getByRole('heading', { name: 'Il deserto' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Titolo di prova' })).toBeInTheDocument()
     expect(screen.queryByText('· modificato')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
