@@ -313,7 +313,10 @@
   color: var(--sala-text);
 }
 
-/* Bottom bar: the reel button, which takes the free width, and "Esporta"; above the system's gesture bar. */
+/*
+ * Bottom bar: the reel button, which takes the free width and shrinks with an ellipsis, then "Scaffale", "Banco" and
+ * "Esporta" (only "Libreria" before a photo is open); above the system's gesture bar.
+ */
 .sala-bottom {
   display: flex;
   padding-bottom: env(safe-area-inset-bottom, 0px);
@@ -408,6 +411,11 @@
 .sala-strip-frame[aria-selected='true'] .sala-strip-thumb {
   opacity: 1;
   outline-color: var(--sala-accent);
+}
+
+/* A stock from the shelf is on the photo: the strip stays where it was, dimmer, no frame highlighted. */
+.sala-strip-dimmed .sala-strip-thumb {
+  opacity: 0.45;
 }
 
 .sala-strip-canvas {

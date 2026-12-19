@@ -1163,3 +1163,264 @@ describe('Sala with the banco: the save sheet and the film profiles', () => {
     await waitFor(async () => expect((await db.getDrafts()).map((d) => d.card.title)).toEqual(['Prova']))
   })
 })
+
+const shelfButton = () => screen.getByRole('button', { name: 'Scaffale' })
+const label = () => screen.getByRole('region', { name: 'Etichetta della pellicola' })
+const labelTitle = () => within(label()).getByRole('heading').textContent
+const selectedOptions = () => within(strip()).queryAllByRole('option', { selected: true })
+
+/** Opens the shelf and picks the box of this stock. */
+function pickStock(title: string) {
+  fireEvent.click(shelfButton())
+  const sheet = screen.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+  fireEvent.click(within(sheet).getByRole('button', { name: title }))
+}
+
+/** One dated reel and one family of undated looks with a film profile (the shelf). */
+function shelfLibrary() {
+  const uno = look('a', 'Uno', 1970, null, 'Bobina di prova')
+  const due = look('b', 'Due', 1980, null, 'Bobina di prova')
+  const aurora = look('s1', 'Aurora 200', null, 'P1', 'Famiglia di prova')
+  const mistral = look('s2', 'Mistral 400', null, 'P1', 'Famiglia di prova')
+  return { uno, due, aurora, mistral, all: [uno, due, aurora, mistral] }
+}
+
+/** Opens a photo, waits for the reel's frames, and puts the stock on the photo, drawn. */
+async function openOnStock(stock: Look) {
+  await openPhoto()
+  await screen.findByRole('option', { name: 'Uno' })
+  pickStock(stock.title)
+  await waitApplied()
+  const saved = await recipeOf(stock)
+  await waitFor(() => expect(drawn()).toContainEqual(saved))
+  return saved
+}
+
+describe('Sala with the shelf', () => {
+  it('offers "Scaffale" only with a photo open, and "Bobine" lists only the reel', async () => {
+    await db.putLooks(shelfLibrary().all)
+    render(<Sala />)
+    await waitFor(() => expect(reelButton()).toHaveAccessibleName('Bobina di prova'))
+    expect(screen.queryByRole('button', { name: 'Scaffale' })).toBeNull()
+    await openPhoto()
+    expect(shelfButton()).toHaveAttribute('aria-haspopup', 'dialog')
+    expect(shelfButton()).toBeEnabled()
+    fireEvent.click(reelButton())
+    const sheet = screen.getByRole('dialog', { name: 'Bobine' })
+    expect(within(sheet).getAllByRole('button').map((b) => b.querySelector('.sala-sheet-name')?.textContent)).toEqual(['Bobina di prova'])
+  })
+
+  it('offers no "Scaffale" when the library holds no family', async () => {
+    await db.putLooks([look('a', 'Uno', 1970, null, 'Bobina di prova')])
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    expect(screen.queryByRole('button', { name: 'Scaffale' })).toBeNull()
+  })
+
+  it('puts a picked stock on the photo at once, shows its label and dims the strip', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    await waitApplied()
+    const expected = await recipeOf(aurora)
+    // A timer set while the stock is picked never fires (fake timers left behind are dropped): the stock goes on the
+    // photo without the strip's rest.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      pickStock('Aurora 200')
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(shelfButton()).toHaveFocus()
+    await waitFor(() => expect(drawn()).toContainEqual(expected))
+    await waitApplied()
+    expect(labelTitle()).toBe('Aurora 200')
+    expect(within(label()).getByText('Famiglia di prova')).toBeInTheDocument()
+    // The film profile is not imported: the label says so, as the card would.
+    expect(within(label()).getByText(MISSING)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: 'Scheda del look' })).toBeNull()
+    expect(strip()).toHaveClass('sala-strip-dimmed')
+    expect(selectedOptions()).toHaveLength(0)
+  })
+
+  it('gives the focus back to "Scaffale" when the sheet is closed', async () => {
+    await db.putLooks(shelfLibrary().all)
+    render(<Sala />)
+    await openPhoto()
+    fireEvent.click(await screen.findByRole('button', { name: 'Scaffale' }))
+    const sheet = screen.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+    expect(within(sheet).getByRole('button', { name: 'Aurora 200' })).toHaveFocus()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(shelfButton()).toHaveFocus()
+  })
+
+  it('takes the stock off when the strip moves to another frame, and draws that frame after the rest', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openOnStock(aurora)
+    const expected = await recipeOf(uno)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      centreOn(1)
+      expect(cardTitle()).toBe('Uno')
+      expect(screen.queryByRole('region', { name: 'Etichetta della pellicola' })).toBeNull()
+      expect(strip()).not.toHaveClass('sala-strip-dimmed')
+      expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+      act(() => vi.advanceTimersByTime(REST_MS - 1))
+      await act(async () => {})
+      expect(drawn()).not.toContainEqual(expected)
+      act(() => vi.advanceTimersByTime(1))
+    } finally {
+      vi.useRealTimers()
+    }
+    await waitFor(() => expect(drawn().at(-1)).toEqual(expected))
+    await waitApplied()
+  })
+
+  it('takes the stock off when the centre frame is tapped, and draws that frame', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    pickStock('Aurora 200')
+    await waitApplied()
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(aurora)))
+    fireEvent.click(screen.getByRole('option', { name: 'Uno' }))
+    expect(cardTitle()).toBe('Uno')
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(uno)))
+    await waitApplied()
+  })
+
+  it('takes the stock off when a reel is picked', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openOnStock(aurora)
+    await pickReel('Bobina di prova')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(cardTitle()).toBe('Originale')
+    expect(screen.getByRole('option', { name: 'Originale' })).toHaveAttribute('aria-selected', 'true')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(NO_LOOK.recipe))
+    await waitApplied()
+  })
+
+  it("exports the stock's recipe under its title, scaled by Intensità", async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    // jsdom cannot follow the download link of the JPEG.
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<Sala />)
+    const full = await openOnStock(aurora)
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Aurora 200.jpg')
+    expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(full)
+    fireEvent.change(slider(), { target: { value: '50' } })
+    await act(async () => fireEvent.click(exportButton()))
+    await waitFor(() => expect(exportJpeg).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(exportJpeg).mock.calls[1][1]).toEqual(scaleRecipe(full, 0.5))
+    expect(labelTitle()).toBe('Aurora 200')
+  })
+
+  it('edits the stock in the banco and saves it as a new look of "I miei look", leaving the family on the shelf', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openOnStock(aurora)
+    await enterBanco()
+    expect(screen.getByRole('heading', { name: 'Aurora 200' })).toBeInTheDocument()
+    await moveExposure(1.5)
+    fireEvent.click(screen.getByRole('button', { name: '‹ Sala' }))
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(labelTitle()).toBe('Aurora 200 · modificato')
+    expect(selectedOptions()).toHaveLength(0)
+
+    await enterBanco()
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.change(within(sheet).getByLabelText('Titolo'), { target: { value: 'Prova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
+    const option = await screen.findByRole('option', { name: 'Prova' })
+    expect(option).toHaveAttribute('aria-selected', 'true')
+    expect(cardTitle()).toBe('Prova')
+    expect(screen.queryByRole('region', { name: 'Etichetta della pellicola' })).toBeNull()
+    expect(screen.getByRole('button', { name: OWN_GROUP })).toHaveAttribute('aria-haspopup', 'dialog')
+    const stored = (await db.getLooks()).find((l) => l.title === 'Prova')
+    expect(stored).toMatchObject({ group: OWN_GROUP, origin: 'created', profileUuid: 'P1' })
+    expect(stored!.settings.values.Exposure2012).toBe(1.5)
+
+    fireEvent.click(shelfButton())
+    const shelf = screen.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+    expect(within(shelf).getAllByRole('button').map((b) => b.textContent)).toEqual(['Aurora 200', 'Mistral 400'])
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: OWN_GROUP }))
+    const reels = screen.getByRole('dialog', { name: 'Bobine' })
+    expect(within(reels).getAllByRole('button').map((b) => b.querySelector('.sala-sheet-name')?.textContent)).toEqual(['Bobina di prova', OWN_GROUP])
+  })
+
+  it('keeps the stock, as stored again, after an import that still holds it, and shows the card after one that does not', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    const { rerender } = render(<Sala libraryVersion={0} />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    centreOn(1)
+    await waitApplied()
+    pickStock('Aurora 200')
+    await waitApplied()
+
+    await db.putLook({ ...aurora, description: 'Grana fine' })
+    rerender(<Sala libraryVersion={1} />)
+    expect(await within(label()).findByText('Grana fine')).toBeInTheDocument()
+    expect(labelTitle()).toBe('Aurora 200')
+    expect(selectedOptions()).toHaveLength(0)
+    expect(strip().scrollLeft).toBe(PITCH)
+
+    await db.deleteLook(aurora.id)
+    rerender(<Sala libraryVersion={2} />)
+    await screen.findByRole('region', { name: 'Scheda del look' })
+    expect(screen.queryByRole('region', { name: 'Etichetta della pellicola' })).toBeNull()
+    expect(cardTitle()).toBe('Originale')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(NO_LOOK.recipe))
+    await waitApplied()
+  })
+
+  it('keeps the stock on another photo', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const saved = await openOnStock(aurora)
+    await openPhoto('DSC02047.ARW')
+    expect(labelTitle()).toBe('Aurora 200')
+    expect(drawn().at(-1)).toEqual(saved)
+  })
+
+  it('with a family and no reel: no forced library, "Nessuna bobina", and the shelf works', async () => {
+    const { aurora, mistral } = shelfLibrary()
+    await db.putLooks([aurora, mistral])
+    const getLooks = vi.spyOn(db, 'getLooks')
+    render(<Sala importPanel={<p>pannello di importazione</p>} />)
+    await waitFor(() => expect(getLooks).toHaveBeenCalled())
+    // Settles after the screen's own reading of the looks.
+    await act(async () => {
+      await getLooks.mock.results[0].value
+    })
+    expect(screen.getByRole('button', { name: 'Libreria' })).toBeEnabled()
+    expect(screen.getByText('pannello di importazione')).not.toBeVisible()
+    expect(screen.getByRole('button', { name: 'Nessuna bobina' })).toBeDisabled()
+    await openPhoto()
+    pickStock('Mistral 400')
+    await waitApplied()
+    expect(labelTitle()).toBe('Mistral 400')
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(mistral)))
+  })
+})

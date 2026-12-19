@@ -152,6 +152,27 @@ describe('FilmStrip', () => {
     expect(onCentre).toHaveBeenCalledWith(24)
   })
 
+  it('reports a tap on the frame already in the middle', () => {
+    const { list, onCentre } = strip()
+    fireEvent.click(screen.getByRole('option', { name: 'Look 20' }))
+    expect(list.scrollLeft).toBe(20 * PITCH)
+    expect(onCentre).toHaveBeenCalledTimes(1)
+    expect(onCentre).toHaveBeenCalledWith(20)
+  })
+
+  it('marks no frame as selected while dimmed, and still reports a tap on the centre frame', () => {
+    const { list, onCentre } = strip({ dimmed: true })
+    expect(list).toHaveClass('sala-strip-dimmed')
+    expect(screen.queryAllByRole('option', { selected: true })).toHaveLength(0)
+    fireEvent.click(screen.getByRole('option', { name: 'Look 20' }))
+    expect(onCentre).toHaveBeenCalledWith(20)
+  })
+
+  it('is not dimmed by default', () => {
+    const { list } = strip()
+    expect(list).not.toHaveClass('sala-strip-dimmed')
+  })
+
   it('draws the bitmap of a frame that has one and shows the title of one that has none', () => {
     const mine = bitmap()
     strip({ bitmaps: new Map([[20, mine]]) })

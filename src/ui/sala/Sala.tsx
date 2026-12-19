@@ -1,5 +1,6 @@
 // The sala di proiezione: the open photo, the film strip of its looks, the card of the frame in the middle, Intensità,
-// the reel list and the export; and its second mode, the banco di sviluppo, which edits the look on the photo.
+// the reel list, the shelf of film stocks and the export; and its second mode, the banco di sviluppo, which edits the
+// look on the photo.
 // Opening, preview and export of the photo are usePhotoSession's; the frames are the strip renderer's; the drafts are
 // useDrafts'; this screen holds the selection and wires them together.
 
@@ -9,8 +10,9 @@ import { db } from '../../data/db'
 import { createDraftRecipes, createLookRecipes, NO_LOOK, type LookRecipe } from '../../data/lookRecipes'
 import { cardDiffers, draftOf, isChanged, lookOfDraft, ORIGINALE } from '../../domain/banco/draft'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
-import type { Look } from '../../domain/look/look'
+import { OWN_GROUP, type Look } from '../../domain/look/look'
 import { frameOfLook, framesOf, reelsOf, startReel } from '../../domain/look/reels'
+import { shelfOf } from '../../domain/look/shelf'
 import { scaleRecipe } from '../../domain/recipe/variants'
 import type { SourceImage } from '../../engine/gl/renderer'
 import { frameSize, reduceFraming } from '../../engine/thumb/reduce'
@@ -22,6 +24,8 @@ import { LookCard } from './LookCard'
 import { PhotoStage } from './PhotoStage'
 import { Readout } from './Readout'
 import { ReelSheet } from './ReelSheet'
+import { ShelfSheet } from './ShelfSheet'
+import { StockLabel } from './StockLabel'
 import { saveFromBanco, useBanco } from './useBanco'
 import { useDrafts } from './useDrafts'
 import { useEditedLook } from './useEditedLook'
@@ -72,6 +76,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const { photo, preview, busy, progress, error, exported, toShare } = session
   const inputRef = useRef<HTMLInputElement>(null)
   const reelButtonRef = useRef<HTMLButtonElement>(null)
+  const shelfButtonRef = useRef<HTMLButtonElement>(null)
   /** Recipes of the looks, forgotten when the library changes: an import can change a film profile under a look. */
   const [recipes] = useState(createLookRecipes)
   const [looks, setLooks] = useState<Look[]>([])
@@ -81,14 +86,19 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const [reelIndex, setReelIndex] = useState(-1)
   /** The frame in the middle of the strip; the card shows it at once. */
   const [centre, setCentre] = useState(0)
-  /** The current look: the centre frame once the strip has rested on it for REST_MS. Photo, export and banco use it. */
+  /** The current look: the centre frame once the strip has rested on it for REST_MS, or the stock. Photo, export and
+   *  banco use it. */
   const [applied, setApplied] = useState<Look | null>(null)
+  /** The film stock picked on the shelf, on the photo instead of the centre frame until the strip moves or a reel is
+   *  picked. */
+  const [stock, setStock] = useState<Look | null>(null)
   /** The look whose saved recipe has arrived (null: the original), and that recipe. */
   const [shown, setShown] = useState<{ look: Look | null; lookId: string | null; lookRecipe: LookRecipe }>({ look: null, lookId: null, lookRecipe: NO_LOOK })
   const [intensity, setIntensity] = useState(100)
   /** What went wrong outside the photo session: reading the looks or building a look's recipe. */
   const [lookError, setLookError] = useState<string | null>(null)
   const [sheetOpen, setSheetOpen] = useState(false)
+  const [shelfOpen, setShelfOpen] = useState(false)
   const [readoutOpen, setReadoutOpen] = useState(false)
   const [timings, setTimings] = useState<StripTimings>(NO_TIMINGS)
   /** Milliseconds taken to reduce the open photo to frame size (frameSize and reduceFraming); null before the first. */
@@ -115,6 +125,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   }
 
   const reels = useMemo(() => reelsOf(looks), [looks])
+  const shelf = useMemo(() => shelfOf(looks), [looks])
   const reel = reels[reelIndex] ?? null
   const frames = useMemo(() => framesOf(reel), [reel])
   const frameWidth = Math.round(FRAME_HEIGHT * aspect)
@@ -122,6 +133,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   // Read by the strip and the loader outside the render that set them.
   const appliedRef = useRef(applied)
   appliedRef.current = applied
+  const stockRef = useRef(stock)
+  stockRef.current = stock
   const framesRef = useRef(frames)
   framesRef.current = frames
   const centreRef = useRef(centre)
@@ -140,19 +153,23 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
 
   /**
    * Shows the stored looks: the remembered reel (or, with toItsReel, the reel holding lookId) centred on lookId's frame
-   * ("Originale" when it is not there); apply puts that frame's look on the photo at once.
+   * ("Originale" when it is not there); apply puts that frame's look on the photo at once. When lookId is the stock on
+   * the photo and the shelf still holds it, the stock stays on, as stored now, and the centre stays where it was.
    */
   function showLooks(all: Look[], lookId: string | null, options: { toItsReel?: boolean; apply?: boolean } = {}): void {
     const next = reelsOf(all)
     let index = startReel(next, rememberedReel())
     const its = options.toItsReel && lookId !== null ? next.findIndex((r) => r.looks.some((l) => l.id === lookId)) : -1
     if (its !== -1) index = its
-    const frame = frameOfLook(next[index] ?? null, lookId)
+    const kept = stockRef.current?.id === lookId ? (shelfOf(all).flatMap((f) => f.looks).find((l) => l.id === lookId) ?? null) : null
+    const frame = kept ? Math.min(centreRef.current, framesOf(next[index] ?? null).length - 1) : frameOfLook(next[index] ?? null, lookId)
     setLooks(all)
     setLoaded(true)
     setReelIndex(index)
     setCentre(frame)
-    if (options.apply) setApplied(framesOf(next[index] ?? null)[frame] ?? null)
+    setStock(kept)
+    if (kept) setApplied(kept)
+    else if (options.apply) setApplied(framesOf(next[index] ?? null)[frame] ?? null)
   }
 
   useEffect(() => {
@@ -174,10 +191,12 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     if (reelName !== null) rememberReel(reelName)
   }, [reelName])
 
+  // A stock on the photo holds the strip's frames off it.
   useEffect(() => {
+    if (stock) return
     const timer = window.setTimeout(() => setApplied(frames[centre] ?? null), REST_MS)
     return () => clearTimeout(timer)
-  }, [frames, centre])
+  }, [frames, centre, stock])
 
   useEffect(() => {
     let live = true
@@ -300,7 +319,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const bancoDraft = appliedDraft ?? freshDraft
 
   function enterBanco() {
-    setApplied(frames[centre] ?? null)
+    setApplied(stock ?? frames[centre] ?? null)
     wbChangedRef.current = false
     bancoMode.enter()
   }
@@ -326,7 +345,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     bancoMode.closeSave()
     setLookError(null)
     try {
-      const outcome = await saveFromBanco(action, bancoDraft, applied)
+      const outcome = await saveFromBanco(action, bancoDraft, applied, stock ? OWN_GROUP : undefined)
       if (!outcome) return
       drafts.drop(appliedKey)
       showLooks(await db.getLooks(), outcome.lookId, { toItsReel: outcome.toItsReel, apply: true })
@@ -371,6 +390,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
 
   function pickReel(index: number) {
     setSheetOpen(false)
+    setStock(null)
     setReelIndex(index)
     setCentre(frameOfLook(reels[index] ?? null, applied?.id ?? null))
     reelButtonRef.current?.focus()
@@ -381,10 +401,28 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     reelButtonRef.current?.focus()
   }
 
+  /** The strip moved, or its centre frame was tapped: the stock leaves and the centre frame goes on after the rest. */
+  function onStripCentre(index: number) {
+    setStock(null)
+    setCentre(index)
+  }
+
+  /** A box picked on the shelf: the stock goes on the photo at once. */
+  function pickStock(look: Look) {
+    setStock(look)
+    setApplied(look)
+    closeShelf()
+  }
+
+  function closeShelf() {
+    setShelfOpen(false)
+    shelfButtonRef.current?.focus()
+  }
+
   const cardLook = frames[centre] ?? null
   const cardLookId = cardLook?.id ?? null
-  /** The photo shows the card's look (its draft, when it has one). */
-  const showsCard = ready !== null && ready.lookId === cardLookId
+  /** The photo shows the card's look, or the stock under its label (its draft, when it has one). */
+  const showsCard = ready !== null && ready.lookId === (stock ? stock.id : cardLookId)
   const notes = [...(showsCard ? ready.lookRecipe.notes : []), ...(photo?.cameraNote ? [photo.cameraNote] : [])]
   const alert = (error ?? lookError) && (
     <p role="alert" className="sala-status sala-alert">
@@ -393,7 +431,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   )
   const openPicker = () => inputRef.current?.click()
   /** With no look stored there is nothing else to show, so the library shows without being asked. */
-  const libraryForced = loaded && reels.length === 0
+  const libraryForced = loaded && reels.length === 0 && shelf.length === 0
   const libraryShown = libraryOpen || libraryForced
   // Once shown for an empty library it stays open after the import that fills it, so that the import's report is read.
   useEffect(() => {
@@ -470,7 +508,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             </button>
           )}
           {photo ? (
-            <FilmStrip frames={frames} bitmaps={bitmaps} centre={centre} onCentre={setCentre} frameWidth={frameWidth} frameHeight={FRAME_HEIGHT} />
+            <FilmStrip
+              frames={frames}
+              bitmaps={bitmaps}
+              centre={centre}
+              onCentre={onStripCentre}
+              frameWidth={frameWidth}
+              frameHeight={FRAME_HEIGHT}
+              dimmed={stock !== null}
+            />
           ) : (
             <div className="sala-strip-empty" aria-hidden="true">
               <i />
@@ -504,7 +550,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
               </button>
             )}
             {alert}
-            {photo ? (
+            {photo && stock ? (
+              <StockLabel look={stock} notes={notes} modified={drafts.drafts.has(stock.id)} />
+            ) : photo ? (
               <LookCard look={cardLook} notes={notes} modified={drafts.drafts.has(cardLookId ?? ORIGINALE)} />
             ) : (
               <div className="sala-empty">
@@ -542,6 +590,11 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             </button>
             {photo ? (
               <>
+                {shelf.length > 0 && (
+                  <button ref={shelfButtonRef} type="button" aria-haspopup="dialog" disabled={busy !== null} onClick={() => setShelfOpen(true)}>
+                    Scaffale
+                  </button>
+                )}
                 {/* Disabled until the stored drafts are read, so that a fresh draft never hides a stored one. */}
                 <button type="button" disabled={busy !== null || !drafts.loaded} onClick={enterBanco}>
                   Banco
@@ -559,6 +612,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         </>
       )}
       {sheetOpen && reel && <ReelSheet reels={reels} current={reelIndex} onPick={pickReel} onClose={closeSheet} />}
+      {shelfOpen && <ShelfSheet families={shelf} currentId={stock?.id ?? null} onPick={pickStock} onClose={closeShelf} />}
     </div>
   )
 }

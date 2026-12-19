@@ -114,12 +114,13 @@ export interface SaveOutcome {
 
 /**
  * Writes what a save sheet action asks for: draft and base are the banco's; null when there is nothing to do (only a
- * new look can come from "Originale"). The caller ends the draft and shows the outcome.
+ * new look can come from "Originale"). group: where a new look goes, when not the base's group (a stock from the
+ * shelf saves into OWN_GROUP, since a family is not a reel). The caller ends the draft and shows the outcome.
  */
-export async function saveFromBanco(action: SaveAction, draft: Draft, base: Look | null): Promise<SaveOutcome | null> {
+export async function saveFromBanco(action: SaveAction, draft: Draft, base: Look | null, group?: string): Promise<SaveOutcome | null> {
   const now = new Date().toISOString()
   if (action.kind === 'new') {
-    const look = asNewLook({ ...draft, card: action.card }, base, crypto.randomUUID(), now)
+    const look = asNewLook({ ...draft, card: action.card }, base, crypto.randomUUID(), now, group)
     await db.putLook(look)
     return { lookId: look.id, toItsReel: true, leave: true }
   }

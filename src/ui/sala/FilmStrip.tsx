@@ -18,9 +18,10 @@ const clamp = (value: number, count: number) => Math.max(0, Math.min(count - 1, 
  *  each mounted frame is role="option" named by its title ("Originale" for null), aria-selected on the centre one.
  *  Only frames within 12 of the centre are mounted; spacers keep the scroll width. A frame without a bitmap shows
  *  its title on a dark frame. onCentre fires whenever the frame nearest the middle changes (while scrolling too).
- *  Tapping a frame scrolls it to the middle; ArrowLeft/ArrowRight move one frame. Changing the frames prop scrolls
- *  to centre without animation. A jump the strip makes itself (new frames, a new frame width, a centre set from
- *  outside) is never reported through onCentre. */
+ *  Tapping a frame scrolls it to the middle; tapping the frame already in the middle reports it through onCentre all
+ *  the same. ArrowLeft/ArrowRight move one frame. Changing the frames prop scrolls to centre without animation. A jump
+ *  the strip makes itself (new frames, a new frame width, a centre set from outside) is never reported through
+ *  onCentre. dimmed: the photo shows something other than the strip's frames, so no frame is marked selected. */
 export function FilmStrip({
   frames,
   bitmaps,
@@ -28,6 +29,7 @@ export function FilmStrip({
   onCentre,
   frameWidth,
   frameHeight,
+  dimmed = false,
 }: {
   frames: (Look | null)[]
   bitmaps: ReadonlyMap<number, ImageBitmap>
@@ -36,6 +38,7 @@ export function FilmStrip({
   /** CSS pixels. */
   frameWidth: number
   frameHeight: number
+  dimmed?: boolean
 }) {
   const count = frames.length
   const pitch = frameWidth + FRAME_GAP
@@ -109,6 +112,12 @@ export function FilmStrip({
     listRef.current?.scrollTo({ left: clamp(index, count) * pitch, behavior: 'smooth' })
   }
 
+  /** A tap on the frame already in the middle scrolls nothing, so no scroll event reports it: report it here. */
+  function onTap(index: number) {
+    if (index === midRef.current) onCentreRef.current(index)
+    scrollToFrame(index)
+  }
+
   function onKeyDown(event: KeyboardEvent) {
     jumpRef.current = null
     const step = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
@@ -128,8 +137,8 @@ export function FilmStrip({
         key={i}
         title={frames[i]?.title ?? 'Originale'}
         bitmap={bitmaps.get(i)}
-        selected={i === shown}
-        onTap={() => scrollToFrame(i)}
+        selected={!dimmed && i === shown}
+        onTap={() => onTap(i)}
       />,
     )
   }
@@ -137,7 +146,7 @@ export function FilmStrip({
   return (
     <div
       ref={listRef}
-      className="sala-strip"
+      className={dimmed ? 'sala-strip sala-strip-dimmed' : 'sala-strip'}
       role="listbox"
       aria-label="Pellicola dei look"
       aria-orientation="horizontal"
