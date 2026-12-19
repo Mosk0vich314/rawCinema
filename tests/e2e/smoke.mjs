@@ -5,7 +5,9 @@
 // reloads offline through the service worker and finds the two buttons. When tools/local.json exists it goes on, still
 // offline: imports the real film profiles, the RNI CINEMA looks and the camera profile from their folders (read in
 // place, never copied), opens a sample photo in the sala, moves the strip to the first look, waits for it on the photo
-// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. Then it adds a
+// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. In the banco it moves
+// Esposizione, checks that the photo changed, saves the edit as a new look, finds it on the strip and deletes it again
+// through the save sheet, leaving neither the look nor a draft behind. Then it adds a
 // second reel of copies of an imported look (in the browser's own storage, under made-up names), rests the strip far
 // along the first reel and picks the second one: the strip must open on "Originale" with the photo back to the
 // original (a jump the strip makes itself was once reported as the user's choice). Any request to a host other than
@@ -44,6 +46,53 @@ const REST_FRAME = 30
 const REST_MS = 150
 /** The camera's framing of the a6700 sample files, at full size. */
 const FULL_SIZE = [5504, 4128]
+/** The look the banco step saves and deletes again. */
+const TEST_LOOK = 'Prova e2e'
+
+/** Runs fn(database) on the app's IndexedDB in the page and closes it afterwards. */
+const inDatabase = (page, fn, arg) =>
+  page.evaluate(
+    async ({ source, arg }) => {
+      const database = await new Promise((resolve, reject) => {
+        const request = indexedDB.open('rawcinema')
+        request.onsuccess = () => resolve(request.result)
+        request.onerror = () => reject(request.error)
+      })
+      const all = (store) =>
+        new Promise((resolve, reject) => {
+          const request = database.transaction(store, 'readonly').objectStore(store).getAll()
+          request.onsuccess = () => resolve(request.result)
+          request.onerror = () => reject(request.error)
+        })
+      try {
+        return await new Function('database', 'all', 'arg', `return (${source})(database, all, arg)`)(database, all, arg)
+      } finally {
+        database.close()
+      }
+    },
+    { source: fn.toString(), arg },
+  )
+
+/** Ids of the stored looks with this title. */
+const storedIds = (page, title) => inDatabase(page, async (_, all, t) => (await all('looks')).filter((l) => l.title === t).map((l) => l.id), title)
+
+const storedCount = (page, store) => inDatabase(page, async (_, all, s) => (await all(s)).length, store)
+
+/** Deletes the stored looks with this title whose ids are not in keep. */
+const removeLooks = (page, title, keep) =>
+  inDatabase(
+    page,
+    async (database, all, { t, keep }) => {
+      const ids = (await all('looks')).filter((l) => l.title === t && !keep.includes(l.id)).map((l) => l.id)
+      const tx = database.transaction('looks', 'readwrite')
+      for (const id of ids) tx.objectStore('looks').delete(id)
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve
+        tx.onerror = () => reject(tx.error)
+      })
+    },
+    { t: title, keep },
+  )
 
 class Failure extends Error {}
 const check = (ok, what) => {
@@ -115,7 +164,7 @@ async function main() {
   const pageErrors = []
   const foreign = new Set()
   const real = realFiles()
-  const expected = real ? 6 : 3
+  const expected = real ? 7 : 3
   try {
     await mkdir(SHOTS, { recursive: true })
     preview = await startPreview()
@@ -258,6 +307,60 @@ async function main() {
         await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
         await page.getByRole('button', { name: "Apri un'altra foto", exact: true }).waitFor({ state: 'visible' })
         check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
+      })
+
+      await step('banco', async () => {
+        const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
+        const tabs = page.getByRole('tablist', { name: 'Sezioni del banco' })
+        const sheet = page.getByRole('dialog', { name: 'Salva il look' })
+        const selected = () => page.evaluate(() => document.querySelector('[role="listbox"] [aria-selected="true"]')?.getAttribute('aria-label'))
+        const before = await storedIds(page, TEST_LOOK)
+        try {
+          await page.getByRole('button', { name: 'Banco', exact: true }).click()
+          await tabs.waitFor({ state: 'visible' })
+          check(!(await strip.count()), 'the strip still shows in the banco')
+          const layout = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+          check(layout <= 0, `the banco is ${layout} px wider than the screen`)
+          await tabs.getByRole('tab', { name: 'Luce', exact: true }).click()
+          // The photo is smaller in the banco: let it settle before taking the picture to compare with.
+          await page.waitForTimeout(300)
+          const canvas = page.locator('.sala-canvas')
+          const unchanged = await canvas.screenshot()
+          const exposure = page.getByRole('slider', { name: 'Tono Esposizione', exact: true })
+          await exposure.focus()
+          for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowRight')
+          const deadline = Date.now() + TIMEOUT
+          let changed = false
+          while (!changed && Date.now() < deadline) {
+            await page.waitForTimeout(100)
+            changed = !(await canvas.screenshot()).equals(unchanged)
+          }
+          check(changed, 'the photo did not change after moving Esposizione')
+
+          await page.getByRole('button', { name: 'Salva', exact: true }).click()
+          await sheet.getByLabel('Titolo').fill(TEST_LOOK)
+          await sheet.getByRole('button', { name: 'Salva come nuovo look', exact: true }).click()
+          await tabs.waitFor({ state: 'detached' })
+          await strip.waitFor({ state: 'visible' })
+          await page.waitForFunction((title) => document.querySelector('[role="listbox"] [aria-selected="true"]')?.getAttribute('aria-label') === title, TEST_LOOK)
+          check((await storedIds(page, TEST_LOOK)).length === before.length + 1, `"${TEST_LOOK}" was not stored`)
+
+          await page.getByRole('button', { name: 'Banco', exact: true }).click()
+          await tabs.waitFor({ state: 'visible' })
+          await page.getByRole('button', { name: 'Salva', exact: true }).click()
+          await sheet.getByRole('button', { name: 'Elimina questo look', exact: true }).click()
+          await sheet.getByRole('button', { name: 'Elimina', exact: true }).click()
+          await strip.waitFor({ state: 'visible' })
+          await page.waitForFunction(() => document.querySelector('[role="listbox"] [aria-selected="true"]')?.getAttribute('aria-label') === 'Originale')
+          check((await selected()) === 'Originale', 'the strip is not back on "Originale" after the delete')
+          check((await storedIds(page, TEST_LOOK)).length === before.length, `"${TEST_LOOK}" is still stored after the delete`)
+          // The edit was saved as a new look, so no draft may stay behind on the first look (drafts are written after 400 ms).
+          await page.waitForTimeout(600)
+          check((await storedCount(page, 'drafts')) === 0, 'a draft stayed behind after saving it as a new look')
+        } finally {
+          // A failed step must not leave its look behind for the steps after it, or for a second run in this browser.
+          await removeLooks(page, TEST_LOOK, before).catch(() => {})
+        }
       })
 
       await step('reel-switch', async () => {

@@ -16,13 +16,13 @@ import type { SourceImage } from '../../engine/gl/renderer'
 import { frameSize, reduceFraming } from '../../engine/thumb/reduce'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
 import { Banco } from '../banco/Banco'
-import type { FilmProfile } from '../banco/FilmPanel'
 import { SaveSheet, type SaveAction } from '../banco/SaveSheet'
 import { FilmStrip } from './FilmStrip'
 import { LookCard } from './LookCard'
 import { PhotoStage } from './PhotoStage'
 import { Readout } from './Readout'
 import { ReelSheet } from './ReelSheet'
+import { useBanco } from './useBanco'
 import { useDrafts } from './useDrafts'
 import { useEditedLook } from './useEditedLook'
 import { messageOf, usePhotoSession, type WhiteBalance } from './usePhotoSession'
@@ -97,14 +97,12 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const [bitmaps, setBitmaps] = useState<ReadonlyMap<number, ImageBitmap>>(() => new Map())
   /** Width / height of the open photo's framing, which the strip frames follow. */
   const [aspect, setAspect] = useState(4 / 3)
-  /** 'banco': the editor takes the place of the strip, the card, Intensità and the bottom bar. */
-  const [mode, setMode] = useState<'sala' | 'banco'>('sala')
-  const [saveOpen, setSaveOpen] = useState(false)
-  /** The imported film profiles, for the banco's Pellicola section. */
-  const [profiles, setProfiles] = useState<FilmProfile[]>([])
   /** Recipes of drafts: the film profile read and its table decoded once while only sliders move. */
   const [draftRecipes] = useState(createDraftRecipes)
   const drafts = useDrafts((e) => setLookError(messageOf(e)))
+  /** The banco open: the editor takes the place of the strip, the card, Intensità and the bottom bar. */
+  const bancoMode = useBanco({ libraryVersion, onLeave: () => onLeftBanco(), onError: (e) => setLookError(messageOf(e)) })
+  const banco = bancoMode.open
   /** The white balance was changed in this visit to the banco: the strip follows it on leaving. */
   const wbChangedRef = useRef(false)
   /** The animation frame that redraws the photo after a white-balance change, 0 when none waits. */
@@ -295,8 +293,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const onStage = onStageRef.current
   // Intensità scales the look in the sala; the banco shows the draft at full strength.
   const stageRecipe = useMemo(
-    () => (mode === 'banco' ? onStage.lookRecipe.recipe : scaleRecipe(onStage.lookRecipe.recipe, intensity / 100)),
-    [onStage, intensity, mode],
+    () => (banco ? onStage.lookRecipe.recipe : scaleRecipe(onStage.lookRecipe.recipe, intensity / 100)),
+    [onStage, intensity, banco],
   )
   const stageRecipeRef = useRef(stageRecipe)
   stageRecipeRef.current = stageRecipe
@@ -306,31 +304,13 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const freshDraft = useMemo(() => draftOf(applied, new Date().toISOString()), [applied])
   const bancoDraft = appliedDraft ?? freshDraft
 
-  useEffect(() => {
-    if (mode !== 'banco') return
-    let live = true
-    db.listProfiles()
-      .then((all) => live && setProfiles(all))
-      .catch((e) => live && setLookError(messageOf(e)))
-    return () => {
-      live = false
-    }
-  }, [mode, libraryVersion])
-
   function enterBanco() {
     setApplied(frames[centre] ?? null)
     wbChangedRef.current = false
-    setMode('banco')
-    // The system back gesture leaves the banco: it pops this entry.
-    history.pushState({ banco: true }, '')
+    bancoMode.enter()
   }
 
-  /** Leaves the banco through the entry pushed on entering; popstate does the rest. */
-  const closeBanco = () => history.back()
-
   function onLeftBanco() {
-    setMode('sala')
-    setSaveOpen(false)
     if (appliedDraft && !isChanged(appliedDraft, applied)) drafts.drop(appliedKey)
     const reduced = reducedRef.current
     if (wbChangedRef.current && reduced) {
@@ -340,14 +320,6 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     }
     wbChangedRef.current = false
   }
-  const onLeftBancoRef = useRef(onLeftBanco)
-  onLeftBancoRef.current = onLeftBanco
-  useEffect(() => {
-    if (mode !== 'banco') return
-    const onPop = () => onLeftBancoRef.current()
-    window.addEventListener('popstate', onPop)
-    return () => window.removeEventListener('popstate', onPop)
-  }, [mode])
 
   function onWhiteBalance(wb: WhiteBalance | null) {
     session.setWhiteBalance(wb)
@@ -360,7 +332,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   }
 
   async function onSaveAction(action: SaveAction) {
-    setSaveOpen(false)
+    bancoMode.closeSave()
     setLookError(null)
     const base = applied
     const now = new Date().toISOString()
@@ -370,7 +342,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         await db.putLook(look)
         drafts.drop(appliedKey)
         showLooks(await db.getLooks(), look.id, { toItsReel: true, apply: true })
-        closeBanco()
+        bancoMode.close()
         return
       }
       if (!base) return // the sheet offers only a new look from "Originale"
@@ -378,13 +350,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         await db.deleteLook(base.id)
         drafts.drop(appliedKey)
         showLooks(await db.getLooks(), null, { apply: true })
-        closeBanco()
+        bancoMode.close()
         return
       }
       await db.putLook(action.kind === 'update' ? asUpdate({ ...bancoDraft, card: action.card }, base, now) : restoreOriginal(base, now))
       drafts.drop(appliedKey)
       showLooks(await db.getLooks(), base.id, { apply: true })
     } catch (e) {
+      // The card text typed in the sheet is part of the work: it waits in the draft for the next try.
+      if (action.kind === 'new' || action.kind === 'update') drafts.set({ ...bancoDraft, card: action.card })
       setLookError(`Salvataggio non riuscito. ${messageOf(e)}`)
     }
   }
@@ -437,7 +411,6 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /** The photo shows the card's look (its draft, when it has one). */
   const showsCard = ready !== null && ready.lookId === cardLookId
   const notes = [...(showsCard ? ready.lookRecipe.notes : []), ...(photo?.cameraNote ? [photo.cameraNote] : [])]
-  const banco = mode === 'banco'
   const alert = (error ?? lookError) && (
     <p role="alert" className="sala-status sala-alert">
       {error ?? lookError}
@@ -492,14 +465,14 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             notes={notes}
             whiteBalance={session.whiteBalance}
             asShot={photo?.asShot ?? null}
-            profiles={profiles}
+            profiles={bancoMode.profiles}
             onDraft={drafts.set}
             onWhiteBalance={onWhiteBalance}
-            onSave={() => setSaveOpen(true)}
+            onSave={bancoMode.openSave}
             onDiscard={() => drafts.drop(appliedKey)}
-            onClose={closeBanco}
+            onClose={bancoMode.close}
           />
-          {saveOpen && <SaveSheet draft={bancoDraft} base={applied} onAction={onSaveAction} onClose={() => setSaveOpen(false)} />}
+          {bancoMode.saveOpen && <SaveSheet draft={bancoDraft} base={applied} onAction={onSaveAction} onClose={bancoMode.closeSave} />}
         </>
       )}
       {!banco && (

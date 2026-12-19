@@ -13,6 +13,7 @@ import { DecodeError, decodeRaw, type RawImage } from '../../engine/decode/decod
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { ContextLost, createRenderer, RendererUnavailable, type Renderer } from '../../engine/gl/renderer'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
+import { resetRememberedSection } from '../banco/Banco'
 import { REST_MS, Sala } from './Sala'
 import { snapToMountedFrames } from './strip.testutil'
 
@@ -121,6 +122,8 @@ function fakeStrip(): FakeStrip {
 beforeEach(async () => {
   await resetDb()
   localStorage.clear()
+  // The banco opens on the section last shown; every test starts on the default one.
+  resetRememberedSection()
   events = []
   strips = []
   renderer = {
@@ -909,7 +912,8 @@ describe('Sala with the banco', () => {
     fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Salvataggio non riuscito. Errore: disco pieno')
     expect(screen.getByRole('tablist')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { name: 'Originale · modificato' })).toBeInTheDocument()
+    // The title typed in the sheet waits in the draft, so the banco names it.
+    expect(screen.getByRole('heading', { name: 'Prova · modificato' })).toBeInTheDocument()
     await waitFor(async () => expect((await db.getDrafts()).map((d) => d.settings.values.Exposure2012)).toEqual([1]))
   })
 
@@ -972,3 +976,76 @@ describe('Sala with the banco', () => {
   })
 })
 
+describe('Sala with the banco: the save sheet and the film profiles', () => {
+  it('lists the imported film profiles in the Pellicola section', async () => {
+    await db.putProfiles([profile('P1', null)])
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    fireEvent.click(screen.getByRole('tab', { name: 'Pellicola' }))
+    expect(await screen.findByText('Gruppo')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Pellicola' })).toBeInTheDocument()
+  })
+
+  it('closes only the sheet on Escape and gives the focus back to "Salva"', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    const save = screen.getByRole('button', { name: 'Salva' })
+    save.focus()
+    fireEvent.click(save)
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.keyDown(within(sheet).getByLabelText('Titolo'), { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.getByRole('tablist', { name: 'Sezioni del banco' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Salva' })).toHaveFocus()
+  })
+
+  it('gives the focus back to "Salva" after an update, which stays in the banco', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    await enterBanco()
+    await moveExposure(1.5)
+    const save = screen.getByRole('button', { name: 'Salva' })
+    save.focus()
+    fireEvent.click(save)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Salva il look' })).getByRole('button', { name: 'Aggiorna «Uno»' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Salva' })).toHaveFocus())
+  })
+
+  it('restores an updated imported look to its imported record and stays in the banco', async () => {
+    const first = look('a', 'Uno', 1970)
+    const updated: Look = { ...first, modifiedInApp: true, settings: { values: { Exposure2012: 3 }, flags: {}, curves: {} }, importedOriginal: first }
+    await db.putLooks([updated])
+    render(<Sala />)
+    await openOnLook(updated)
+    await enterBanco()
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.click(within(sheet).getByRole('button', { name: "Ripristina l'originale" }))
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Ripristina' }))
+    await waitFor(async () => expect((await db.getLooks())[0]).toMatchObject({ modifiedInApp: false, settings: first.settings }))
+    expect(screen.getByRole('tablist', { name: 'Sezioni del banco' })).toBeInTheDocument()
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(first)))
+  })
+
+  it('keeps the card text typed in the sheet when the save fails', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await enterBanco()
+    await moveExposure(1)
+    vi.spyOn(db, 'putLook').mockRejectedValue(new Error('disco pieno'))
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    let sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    fireEvent.change(within(sheet).getByLabelText('Titolo'), { target: { value: 'Prova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
+    await screen.findByRole('alert')
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    expect(within(sheet).getByLabelText('Titolo')).toHaveValue('Prova')
+    await waitFor(async () => expect((await db.getDrafts()).map((d) => d.card.title)).toEqual(['Prova']))
+  })
+})
