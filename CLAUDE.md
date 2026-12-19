@@ -92,8 +92,8 @@ Photos reach the phone gallery as ARW through Sony's Creators' App; the app only
   every develop setting used, including crop, base profile and lens profile. Base (unedited) exports still missing.
 - Design: `docs/superpowers/specs/2026-12-16-rawcinema-design.md`.
 - Fidelity: get as close to Lightroom as practical, but an identical result is not required.
-- Build order: engine, sala di proiezione, fotogramma, banco, the stages of the approved design (its "Stages"
-  section, a Claude's call there). Stage 1 (engine) is built.
+- Build order: engine, sala di proiezione, banco di sviluppo, fotogramma. The design's "Stages" section lists the
+  fotogramma before the banco (a Claude's call there); on 2026-12-19 the user chose to build the banco first. Stage 1 (engine) is built.
 - Sample ARW files for the spike live in `samples/` (git-ignored).
 
 ## Decode spike on the PC (2026-12-16)
