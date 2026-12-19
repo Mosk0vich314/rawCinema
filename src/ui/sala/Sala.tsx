@@ -390,9 +390,12 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
 
   function pickReel(index: number) {
     setSheetOpen(false)
+    // With a stock on, the reel already shown keeps the strip where it was: the stock leaves and that frame goes on
+    // after the rest.
+    const keepsPlace = stock !== null && index === reelIndex
     setStock(null)
     setReelIndex(index)
-    setCentre(frameOfLook(reels[index] ?? null, applied?.id ?? null))
+    if (!keepsPlace) setCentre(frameOfLook(reels[index] ?? null, applied?.id ?? null))
     reelButtonRef.current?.focus()
   }
 
