@@ -9,7 +9,7 @@ export interface RadioItem {
   label: string
   /** The colour the choice is drawn in, when it is a dot. */
   color?: string
-  /** Whether the choice holds something the user changed: a small mark on it. */
+  /** Whether the choice holds an adjustment: a small mark on it, and ", regolata" in its accessible name. */
   marked?: boolean
 }
 
@@ -50,7 +50,7 @@ export function RadioRow({ label, items, value, kind, onChange }: Props) {
             type="button"
             role="radio"
             aria-checked={chosen}
-            aria-label={kind === 'dots' ? item.label : undefined}
+            aria-label={item.marked ? `${item.label}, regolata` : kind === 'dots' ? item.label : undefined}
             tabIndex={chosen ? 0 : -1}
             className="banco-radio"
             ref={(el) => {
@@ -61,7 +61,7 @@ export function RadioRow({ label, items, value, kind, onChange }: Props) {
             onKeyDown={onKey}
           >
             {kind === 'dots' ? <span className="banco-radio-swatch" style={{ '--c': item.color } as CSSProperties} /> : item.label}
-            {item.marked && <span className="banco-radio-mark" role="img" aria-label="modificato" />}
+            {item.marked && <span className="banco-radio-mark" aria-hidden="true" />}
           </button>
         )
       })}

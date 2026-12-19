@@ -45,7 +45,7 @@ describe('BandsPanel', () => {
 
   it('shows the saved value of a band and returns to it on a double click', () => {
     const { onDraft } = setup(lookWith({ SaturationAdjustmentGreen: 15 }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Verde' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Verde, regolata' }))
     const slider = screen.getByRole('slider', { name: 'Verde Saturazione' })
     expect(slider).toHaveValue('15')
     fireEvent.change(slider, { target: { value: '40' } })
@@ -53,17 +53,21 @@ describe('BandsPanel', () => {
     expect(lastDraft(onDraft).settings.values.SaturationAdjustmentGreen).toBe(15)
   })
 
-  it('marks the dots whose band differs from the base, and only those', () => {
+  it('marks the dots whose band differs from neutral, saved or not, and says so in their names', () => {
     setup(lookWith({ HueAdjustmentRed: 5 }), [['SaturationAdjustmentOrange', 20]])
-    const mark = (name: string) => within(screen.getByRole('radio', { name })).queryByRole('img', { name: 'modificato' })
-    expect(mark('Arancione')).toBeInTheDocument()
-    expect(mark('Rosso')).toBeNull()
-    expect(mark('Giallo')).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Rosso, regolata' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Arancione, regolata' })).toBeInTheDocument()
+    expect(screen.getByRole('radio', { name: 'Giallo' })).toBeInTheDocument()
+    const marks = (name: string) => screen.getByRole('radio', { name }).querySelectorAll('.banco-radio-mark').length
+    expect(marks('Rosso, regolata')).toBe(1)
+    expect(marks('Giallo')).toBe(0)
+    // The mark is drawn only: the state is in the name, not in a child that screen readers skip.
+    expect(screen.queryByRole('img')).toBeNull()
   })
 
-  it('does not mark a band edited back to the saved value, and counts a missing key as neutral', () => {
-    setup(lookWith({ HueAdjustmentRed: 5 }), [['HueAdjustmentRed', 5], ['LuminanceAdjustmentBlue', 0]])
-    expect(screen.queryByRole('img', { name: 'modificato' })).toBeNull()
+  it('does not mark a band set back to neutral, and counts a missing key as neutral', () => {
+    setup(lookWith({ HueAdjustmentRed: 5 }), [['HueAdjustmentRed', 0], ['LuminanceAdjustmentBlue', 0]])
+    expect(within(group()).getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(BANDS.map((b) => b.label))
   })
 
   it('moves between the bands with the arrow keys, Home and End', () => {
