@@ -1,0 +1,273 @@
+// The banco di sviluppo: the editor's own component. It draws the top bar, the section tabs, the panel of the chosen
+// section and the bottom bar, and nothing of the photo: the sala keeps the photo above it. The draft it edits comes in
+// by props and every change goes out through onDraft (or onWhiteBalance, which belongs to the photo, not to the look).
+
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { SECTIONS, controlsOf, type Control, type SectionId } from '../../domain/banco/controls'
+import { changedSections, editFlag, isChanged, type Draft } from '../../domain/banco/draft'
+import {
+  TINT_RANGE,
+  TEMPERATURE_RANGE,
+  sliderToTemperature,
+  temperatureToSlider,
+} from '../../domain/dcp/cameraTransform'
+import type { Look } from '../../domain/look/look'
+import type { WhiteBalance } from '../sala/usePhotoSession'
+import { SliderList } from './SliderList'
+import { ThemedSlider } from './ThemedSlider'
+import './banco.css'
+
+export interface BancoProps {
+  draft: Draft
+  /** The saved look the draft started from; null for the frame with no look. */
+  base: Look | null
+  /** Lines about how the look is rendered (the same notes the sala's card shows). */
+  notes: string[]
+  /** The white balance chosen for the photo; null: as shot. */
+  whiteBalance: WhiteBalance | null
+  /** The white balance the camera recorded; null without a camera profile, and then the two sliders are disabled. */
+  asShot: WhiteBalance | null
+  onDraft(next: Draft): void
+  onWhiteBalance(wb: WhiteBalance | null): void
+  onSave(): void
+  onDiscard(): void
+  onClose(): void
+}
+
+const DEFAULT_SECTION: SectionId = 'luce'
+/** The section last shown, kept for the session so that coming back lands where the user was. */
+let rememberedSection: SectionId = DEFAULT_SECTION
+
+/** For tests: forget the remembered section. */
+export function resetRememberedSection(): void {
+  rememberedSection = DEFAULT_SECTION
+}
+
+const prefersReducedMotion = (): boolean =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// The temperature slider runs along a scale even in mired, so its own number is a position in 0..POSITIONS and the
+// text beside it is the kelvin that position stands for.
+const POSITIONS = 1000
+const toPosition = (kelvin: number): number => Math.round(temperatureToSlider(kelvin) * POSITIONS)
+
+const TEMPERATURE: Control = {
+  key: 'WhiteBalanceTemperature', label: 'Temperatura', min: 0, max: POSITIONS, step: 1, neutral: POSITIONS / 2,
+  decimals: 0, signed: false, track: 'temperature',
+}
+const TINT: Control = {
+  key: 'WhiteBalanceTint', label: 'Tinta', min: TINT_RANGE[0], max: TINT_RANGE[1], step: 1, neutral: 0,
+  decimals: 0, signed: true, track: 'tint',
+}
+
+function WhiteBalanceRows({ whiteBalance, asShot, onWhiteBalance }: Pick<BancoProps, 'whiteBalance' | 'asShot' | 'onWhiteBalance'>) {
+  const current = whiteBalance ?? asShot
+  const currentPosition = current ? toPosition(current.temperature) : TEMPERATURE.neutral
+  const asShotPosition = asShot ? toPosition(asShot.temperature) : TEMPERATURE.neutral
+
+  function onTemperature(position: number) {
+    if (!current || !asShot) return
+    // A double tap brings the slider to the as-shot position: give back the as-shot kelvin itself, not its rounding.
+    const kelvin =
+      position === asShotPosition ? asShot.temperature : Math.round(sliderToTemperature(position / POSITIONS))
+    onWhiteBalance({ temperature: Math.min(TEMPERATURE_RANGE[1], Math.max(TEMPERATURE_RANGE[0], kelvin)), tint: current.tint })
+  }
+
+  function kelvinText(position: number): string {
+    if (!current) return '\u{2013}'
+    // The position the chosen kelvin sits at shows that kelvin, not the rounding of its position.
+    return String(position === currentPosition ? Math.round(current.temperature) : Math.round(sliderToTemperature(position / POSITIONS)))
+  }
+
+  return (
+    <div className="banco-group">
+      <h3 className="banco-group-title">Bianco</h3>
+      <ThemedSlider
+        control={TEMPERATURE}
+        value={currentPosition}
+        saved={asShotPosition}
+        disabled={!asShot}
+        format={kelvinText}
+        onChange={onTemperature}
+      />
+      <ThemedSlider
+        control={TINT}
+        value={current?.tint ?? 0}
+        saved={asShot?.tint ?? 0}
+        disabled={!asShot}
+        onChange={(tint) => current && onWhiteBalance({ temperature: current.temperature, tint })}
+      />
+      {!asShot && <p className="banco-hint">Serve il profilo della fotocamera</p>}
+    </div>
+  )
+}
+
+type PanelProps = Pick<BancoProps, 'draft' | 'base' | 'onDraft' | 'whiteBalance' | 'asShot' | 'onWhiteBalance'>
+
+function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
+  const list = { draft: p.draft, base: p.base, onDraft: p.onDraft }
+  switch (section) {
+    case 'luce':
+      return (
+        <>
+          <WhiteBalanceRows whiteBalance={p.whiteBalance} asShot={p.asShot} onWhiteBalance={p.onWhiteBalance} />
+          <SliderList groups={controlsOf('luce')} {...list} />
+        </>
+      )
+    case 'colore': {
+      const [general, calibration] = controlsOf('colore')
+      const grayscale = p.draft.settings.flags.ConvertToGrayscale ?? false
+      return (
+        <>
+          <SliderList groups={[general]} {...list} />
+          <label className="banco-switch">
+            <span>Bianco e nero</span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={grayscale}
+              onChange={(e) => p.onDraft(editFlag(p.draft, 'ConvertToGrayscale', e.target.checked, new Date().toISOString()))}
+            />
+          </label>
+          <details className="banco-details">
+            <summary>{calibration.group}</summary>
+            <SliderList groups={[{ group: null, controls: calibration.controls }]} {...list} />
+          </details>
+        </>
+      )
+    }
+    case 'effetti':
+      return <SliderList groups={controlsOf('effetti')} {...list} />
+    default:
+      // Pellicola, Bande, Curve and Viraggio come with the next tasks.
+      return null
+  }
+}
+
+export function Banco({ draft, base, notes, whiteBalance, asShot, onDraft, onWhiteBalance, onSave, onDiscard, onClose }: BancoProps) {
+  const [section, setSection] = useState<SectionId>(rememberedSection)
+  const [confirming, setConfirming] = useState(false)
+  const tabRefs = useRef(new Map<SectionId, HTMLButtonElement>())
+  const discardRef = useRef<HTMLButtonElement>(null)
+  const keepRef = useRef<HTMLButtonElement>(null)
+  const wasConfirming = useRef(false)
+
+  const changed = isChanged(draft, base)
+  const dots = changedSections(draft, base)
+
+  useEffect(() => {
+    tabRefs.current.get(section)?.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
+  }, [section])
+
+  // The question takes the place of the button: put the focus on the safe answer, and back on the button afterwards.
+  useEffect(() => {
+    if (confirming) keepRef.current?.focus()
+    else if (wasConfirming.current) discardRef.current?.focus()
+    wasConfirming.current = confirming
+  }, [confirming])
+
+  function choose(id: SectionId) {
+    rememberedSection = id
+    setSection(id)
+  }
+
+  function onTabKey(e: KeyboardEvent<HTMLButtonElement>) {
+    const at = SECTIONS.findIndex((s) => s.id === section)
+    const to =
+      e.key === 'ArrowRight' ? (at + 1) % SECTIONS.length
+      : e.key === 'ArrowLeft' ? (at + SECTIONS.length - 1) % SECTIONS.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? SECTIONS.length - 1
+      : -1
+    if (to < 0) return
+    e.preventDefault()
+    choose(SECTIONS[to].id)
+    tabRefs.current.get(SECTIONS[to].id)?.focus()
+  }
+
+  return (
+    <div className="banco">
+      <div className="banco-top">
+        <button type="button" onClick={onClose}>
+          ‹ Sala
+        </button>
+        <h2 className="banco-title">
+          {draft.card.title || 'Originale'}
+          {changed && <em> · modificato</em>}
+        </h2>
+        <button type="button" className="banco-save" onClick={onSave}>
+          Salva
+        </button>
+      </div>
+
+      <div className="banco-tabs" role="tablist" aria-label="Sezioni del banco">
+        {SECTIONS.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            role="tab"
+            id={`banco-tab-${s.id}`}
+            aria-selected={s.id === section}
+            aria-controls="banco-panel"
+            tabIndex={s.id === section ? 0 : -1}
+            className="banco-tab"
+            ref={(el) => {
+              if (el) tabRefs.current.set(s.id, el)
+              else tabRefs.current.delete(s.id)
+            }}
+            onClick={() => choose(s.id)}
+            onKeyDown={onTabKey}
+          >
+            {s.label}
+            {dots.has(s.id) && <span className="banco-dot" role="img" aria-label="modificato" />}
+          </button>
+        ))}
+      </div>
+
+      <div className="banco-panel" role="tabpanel" id="banco-panel" aria-labelledby={`banco-tab-${section}`}>
+        <Panel
+          section={section}
+          draft={draft}
+          base={base}
+          onDraft={onDraft}
+          whiteBalance={whiteBalance}
+          asShot={asShot}
+          onWhiteBalance={onWhiteBalance}
+        />
+      </div>
+
+      {notes.map((note, i) => (
+        <p key={i} className="banco-note">
+          {note}
+        </p>
+      ))}
+
+      <div className="banco-bottom">
+        {confirming && changed ? (
+          <div className="banco-confirm" role="group" aria-label="Conferma">
+            <span>Annullare tutte le modifiche a questo look?</span>
+            <button
+              type="button"
+              onClick={() => {
+                setConfirming(false)
+                onDiscard()
+              }}
+            >
+              Annulla tutto
+            </button>
+            <button type="button" ref={keepRef} onClick={() => setConfirming(false)}>
+              Tieni
+            </button>
+          </div>
+        ) : (
+          <>
+            <button type="button" ref={discardRef} disabled={!changed} onClick={() => setConfirming(true)}>
+              Annulla tutto
+            </button>
+            <span className="banco-bottom-hint">tieni premuto: prima / dopo</span>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

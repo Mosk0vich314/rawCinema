@@ -20,6 +20,8 @@ interface Props {
   /** Several controls share a label across groups; the group name is added to the accessible name only. */
   group?: string
   disabled?: boolean
+  /** The value as text, when the control's own number is not what the user reads (white balance shows kelvin). */
+  format?(value: number): string
   onChange(value: number): void
 }
 
@@ -29,9 +31,9 @@ function snap(c: Control, raw: number): number {
   return Number(Math.min(c.max, snapped).toFixed(6))
 }
 
-export function ThemedSlider({ control, value, saved, accent, group, disabled, onChange }: Props) {
+export function ThemedSlider({ control, value, saved, accent, group, disabled, format, onChange }: Props) {
   const lastTap = useRef<{ at: number; x: number; y: number } | null>(null)
-  const text = formatValue(control, value)
+  const text = format ? format(value) : formatValue(control, value)
 
   function onPointerUp(e: PointerEvent<HTMLDivElement>) {
     if (disabled) return
