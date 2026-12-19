@@ -182,6 +182,27 @@ describe('mergeImport', () => {
   })
 })
 
+describe('isCorrection', () => {
+  it('is true for an imported look with no film profile and no year', () => {
+    expect(isCorrection(makeLook({ id: 'a', year: null, profileUuid: null }))).toBe(true)
+  })
+
+  it('is false for a created look with no film profile and no year', () => {
+    expect(isCorrection(makeLook({ id: 'a', origin: 'created', year: null, profileUuid: null }))).toBe(false)
+  })
+})
+
+describe('mergeImport and importedOriginal', () => {
+  it('keeps a look updated in the app together with its importedOriginal', () => {
+    const { importedOriginal: _drop, ...original } = makeLook({ id: 'a', title: 'Originale' })
+    const updated = makeLook({ id: 'a', title: 'Mio', modifiedInApp: true, importedOriginal: original })
+    const r = mergeImport([updated], [makeLook({ id: 'a', title: 'Nuovo' })])
+    expect(r.looks[0].title).toBe('Mio')
+    expect(r.looks[0].importedOriginal?.title).toBe('Originale')
+    expect(r.kept).toBe(1)
+  })
+})
+
 describe('groupLooks', () => {
   const cinema = (id: string, title: string, year: number) => makeLook({ id, title, year, group: 'Cinema', profileUuid: 'p' })
   const film = (id: string, title: string) => makeLook({ id, title, year: null, group: 'Alfa pellicole', profileUuid: 'p' })

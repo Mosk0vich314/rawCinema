@@ -25,7 +25,12 @@ export interface Look {
   /** ISO dates. */
   importedAt: string
   updatedAt: string
+  /** The imported record as it was before the first change made in the app, kept so the change can be undone. */
+  importedOriginal?: Omit<Look, 'importedOriginal'>
 }
+
+/** The group a look saved from the banco goes to when it does not come from an existing look. */
+export const OWN_GROUP = 'I miei look'
 
 type Card = Pick<Look, 'title' | 'year' | 'cinematographer' | 'director' | 'description'>
 
@@ -75,9 +80,11 @@ export function lookFromPreset(file: CrsFile, now: string): Look {
 /**
  * A preset that names no film profile and carries no year is a correction (RNI's toolkit: "Fade +1", "Analog
  * Softness +1" and the like): a few sliders meant to be added to a photo that already has a look, not a look of its
- * own. A slider-only look of the user's, named "YYYY · Title" like the others, stays a look.
+ * own. A slider-only look of the user's, named "YYYY · Title" like the others, stays a look. A look created in the
+ * app is always a look, whatever it carries.
  */
-export const isCorrection = (look: Look): boolean => look.profileUuid === null && look.year === null
+export const isCorrection = (look: Look): boolean =>
+  look.origin === 'imported' && look.profileUuid === null && look.year === null
 
 /**
  * The looks for the look menu, by preset group, corrections left out. Groups whose looks carry a year (the user's
