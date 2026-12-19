@@ -2,7 +2,7 @@
 // table with the look's amount.
 
 import type { StoredProfile } from '../../data/db'
-import { decodeRgbTable, isSupportedRgbTable, tableAmount } from '../crs/rgbTable'
+import { decodeRgbTable, isSupportedRgbTable, tableAmount, type RgbTable } from '../crs/rgbTable'
 import type { Look } from '../look/look'
 import { layerFromSettings, type RenderRecipe } from './layer'
 
@@ -11,6 +11,11 @@ export interface RecipeOptions {
   order: 'profileFirst' | 'lookFirst'
   tablePosition: 'afterLayers' | 'betweenLayers'
   seed: number
+  /**
+   * Decoded colour tables by profile uuid, filled and reused by buildRecipe so that a caller building many recipes
+   * for one profile (the banco, on every slider move) decodes its table once. The caller drops it when profiles change.
+   */
+  tables?: Map<string, RgbTable>
 }
 
 /** Until Task 11 compares the orders against Lightroom. */
@@ -42,7 +47,11 @@ export function buildRecipe(look: Look | null, profile: StoredProfile | null, op
   const profileLayer = layerFromSettings(profile.settings)
   recipe.layers = options.order === 'lookFirst' ? [lookLayer, profileLayer] : [profileLayer, lookLayer]
   if (profile.tableEncoded) {
-    const table = decodeRgbTable(profile.tableEncoded)
+    let table = options.tables?.get(profile.uuid)
+    if (!table) {
+      table = decodeRgbTable(profile.tableEncoded)
+      options.tables?.set(profile.uuid, table)
+    }
     if (isSupportedRgbTable(table)) recipe.table = { table, amount: tableAmount(table, look.profileAmount) }
     else built.tableUnsupported = true
   }

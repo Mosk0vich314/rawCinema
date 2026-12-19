@@ -1,9 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { db, type StoredProfile } from './db'
 import { resetDb } from './db.testutil'
-import { CORRUPT_TABLE, createLookRecipes, MISSING_PROFILE, NO_LOOK, UNSUPPORTED_TABLE } from './lookRecipes'
+import { CORRUPT_TABLE, createDraftRecipes, createLookRecipes, MISSING_PROFILE, NO_LOOK, UNSUPPORTED_TABLE } from './lookRecipes'
+import { decodeRgbTable } from '../domain/crs/rgbTable'
 import { encodeRgbTable, identityRgbTable } from '../domain/crs/rgbTable.testutil'
 import type { Look } from '../domain/look/look'
+
+vi.mock('../domain/crs/rgbTable', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../domain/crs/rgbTable')>()
+  return { ...actual, decodeRgbTable: vi.fn(actual.decodeRgbTable) }
+})
 
 function look(id: string, over: Partial<Look> = {}): Look {
   return {
@@ -36,6 +42,7 @@ const profile = (uuid: string, tableEncoded: string | null): StoredProfile => ({
 beforeEach(async () => {
   await resetDb()
   vi.restoreAllMocks()
+  vi.mocked(decodeRgbTable).mockClear()
 })
 
 describe('createLookRecipes', () => {
@@ -140,6 +147,89 @@ describe('createLookRecipes', () => {
     const recipes = createLookRecipes()
     await expect(recipes.get(look('a'))).rejects.toThrow('store unavailable')
     expect((await recipes.get(look('a'))).notes).toEqual([MISSING_PROFILE])
+    expect(spy).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('createDraftRecipes', () => {
+  const sliders = (exposure: number): Look['settings'] => ({ values: { Exposure2012: exposure }, flags: {}, curves: {} })
+
+  it('reads the profile and decodes its table once for drafts that differ only in sliders', async () => {
+    await db.putProfiles([profile('P1', encodeRgbTable(identityRgbTable(4)))])
+    const spy = vi.spyOn(db, 'getProfile')
+    const recipes = createDraftRecipes()
+    const first = await recipes.get(look('draft', { settings: sliders(0.1) }))
+    const second = await recipes.get(look('draft', { settings: sliders(0.9) }))
+    expect(spy).toHaveBeenCalledTimes(1)
+    expect(decodeRgbTable).toHaveBeenCalledTimes(1)
+    expect(first.recipe.layers[0].exposure).not.toBe(second.recipe.layers[0].exposure)
+    expect(second.recipe.table?.table).toBe(first.recipe.table?.table)
+    expect(second.notes).toEqual([])
+  })
+
+  it('reads the profile once for calls made together', async () => {
+    await db.putProfiles([profile('P1', null)])
+    const spy = vi.spyOn(db, 'getProfile')
+    const recipes = createDraftRecipes()
+    await Promise.all([recipes.get(look('draft')), recipes.get(look('draft'))])
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  it('notes an unknown profile and keeps the look layer alone', async () => {
+    const got = await createDraftRecipes().get(look('draft', { profileUuid: 'unknown' }))
+    expect(got.notes).toEqual([MISSING_PROFILE])
+    expect(got.recipe.layers).toHaveLength(1)
+    expect(got.recipe.table).toBeNull()
+  })
+
+  it('reads the new profile when the profile uuid changes', async () => {
+    await db.putProfiles([profile('P1', encodeRgbTable(identityRgbTable(4))), profile('P2', encodeRgbTable(identityRgbTable(4)))])
+    const spy = vi.spyOn(db, 'getProfile')
+    const recipes = createDraftRecipes()
+    await recipes.get(look('draft', { profileUuid: 'P1' }))
+    await recipes.get(look('draft', { profileUuid: 'P2' }))
+    expect(spy.mock.calls.map((c) => c[0])).toEqual(['P1', 'P2'])
+    expect(decodeRgbTable).toHaveBeenCalledTimes(2)
+  })
+
+  it('gives a draft without a film one layer and no note', async () => {
+    const spy = vi.spyOn(db, 'getProfile')
+    const got = await createDraftRecipes().get(look('draft', { profileUuid: null }))
+    expect(spy).not.toHaveBeenCalled()
+    expect(got.notes).toEqual([])
+    expect(got.recipe.layers).toHaveLength(1)
+  })
+
+  it('notes an unsupported and a corrupt table as recipeFor does', async () => {
+    await db.putProfiles([
+      profile('P1', encodeRgbTable({ ...identityRgbTable(4), primaries: 5 })),
+      profile('P2', '!!! not a table !!!'),
+    ])
+    const recipes = createDraftRecipes()
+    const unsupported = await recipes.get(look('draft', { profileUuid: 'P1' }))
+    expect(unsupported.notes).toEqual([UNSUPPORTED_TABLE])
+    expect(unsupported.recipe.table).toBeNull()
+    const corrupt = await recipes.get(look('draft', { profileUuid: 'P2' }))
+    expect(corrupt.notes).toEqual([CORRUPT_TABLE])
+    expect(corrupt.recipe.layers).toHaveLength(1)
+  })
+
+  it('reads the store again after forget()', async () => {
+    await db.putProfiles([profile('P1', encodeRgbTable(identityRgbTable(4)))])
+    const spy = vi.spyOn(db, 'getProfile')
+    const recipes = createDraftRecipes()
+    await recipes.get(look('draft'))
+    recipes.forget()
+    await recipes.get(look('draft'))
+    expect(spy).toHaveBeenCalledTimes(2)
+    expect(decodeRgbTable).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not keep a failed read', async () => {
+    const spy = vi.spyOn(db, 'getProfile').mockRejectedValueOnce(new Error('store unavailable'))
+    const recipes = createDraftRecipes()
+    await expect(recipes.get(look('draft'))).rejects.toThrow('store unavailable')
+    expect((await recipes.get(look('draft'))).notes).toEqual([MISSING_PROFILE])
     expect(spy).toHaveBeenCalledTimes(2)
   })
 })

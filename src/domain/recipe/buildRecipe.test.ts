@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { StoredProfile } from '../../data/db'
+import type { RgbTable } from '../crs/rgbTable'
 import { encodeRgbTable, identityRgbTable } from '../crs/rgbTable.testutil'
 import type { Look, LookSettings } from '../look/look'
 import { buildRecipe, defaultRecipeOptions, type RecipeOptions } from './buildRecipe'
@@ -117,5 +118,23 @@ describe('buildRecipe', () => {
           expect(tableUnsupported).toBe(false)
           expect(recipe.table).not.toBeNull()
         }
+  })
+
+  it('fills the table cache by profile uuid and reuses what it holds', () => {
+    const p = profile(encodeRgbTable(tableWith()))
+    const tables = new Map<string, RgbTable>()
+    const first = buildRecipe(look('film-1'), p, { ...defaultRecipeOptions, tables })
+    expect([...tables.keys()]).toEqual(['film-1'])
+    // Same uuid, a different encoded text: the cached table is the one used, so nothing was decoded again.
+    const other = profile(encodeRgbTable(tableWith({ minAmount: 0.5 })))
+    const second = buildRecipe(look('film-1'), other, { ...defaultRecipeOptions, tables })
+    expect(second.recipe.table?.table).toBe(first.recipe.table?.table)
+    expect(tables.get('film-1')).toBe(first.recipe.table?.table)
+  })
+
+  it('does not keep the table of a corrupt text in the cache', () => {
+    const tables = new Map<string, RgbTable>()
+    expect(() => buildRecipe(look('film-1'), profile('!!! not a table !!!'), { ...defaultRecipeOptions, tables })).toThrow()
+    expect(tables.size).toBe(0)
   })
 })
