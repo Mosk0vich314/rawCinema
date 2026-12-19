@@ -46,6 +46,18 @@ describe('shelfOf', () => {
     expect(families.find((f) => f.name === 'Famiglia A')!.looks.map((l) => l.title)).toEqual(['Aurora 200', 'Zefiro 800'])
   })
 
+  it('sorts titles and family names with their numbers in numeric order', () => {
+    const looks = [
+      makeLook({ id: 'n1', title: 'Aurora 200', group: 'Famiglia 10' }),
+      makeLook({ id: 'n2', title: 'Aurora 50', group: 'Famiglia 10' }),
+      makeLook({ id: 'n3', title: 'Aurora 1000', group: 'Famiglia 10' }),
+      makeLook({ id: 'n4', title: 'Brezza 9', group: 'Famiglia 9' }),
+    ]
+    const families = shelfOf(looks)
+    expect(families.map((f) => f.name)).toEqual(['Famiglia 9', 'Famiglia 10'])
+    expect(families[1].looks.map((l) => l.title)).toEqual(['Aurora 50', 'Aurora 200', 'Aurora 1000'])
+  })
+
   it('names the group of undated looks with no group OTHER_REEL', () => {
     const other = shelfOf(mixed).find((f) => f.name === OTHER_REEL)!
     expect(other.looks.map((l) => l.title)).toEqual(['Brezza 100', 'Calima 50'])

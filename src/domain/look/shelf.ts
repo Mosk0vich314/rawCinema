@@ -7,21 +7,24 @@ export interface Family {
   looks: Look[]
 }
 
+/** Text order with the numbers in it compared as numbers. */
+const byNumber = (a: string, b: string): number => a.localeCompare(b, undefined, { numeric: true })
+
 /** The family a look belongs to: its preset group, or OTHER_REEL when it has none. */
 export const familyName = (look: Look): string => (look.group ? look.group : OTHER_REEL)
 
 /**
- * The groups that are not reels (see isReelGroup), corrections left out: families by name, looks by title, the
- * group '' named OTHER_REEL.
+ * The groups that are not reels (see isReelGroup), corrections left out: families by name, looks by title, both with
+ * numeric collation ("Aurora 50" before "Aurora 200"), the group '' named OTHER_REEL.
  */
 export function shelfOf(looks: Look[]): Family[] {
   return groupLooks(looks)
     .filter((g) => g.looks.length > 0 && !isReelGroup(g.looks))
     .map((g) => ({
       name: g.group === '' ? OTHER_REEL : g.group,
-      looks: [...g.looks].sort((a, b) => a.title.localeCompare(b.title)),
+      looks: [...g.looks].sort((a, b) => byNumber(a.title, b.title)),
     }))
-    .sort((a, b) => a.name.localeCompare(b.name))
+    .sort((a, b) => byNumber(a.name, b.name))
 }
 
 /** The colour of a family's spine, from its stable hue: the only saturated colour on the shelf. */
