@@ -1210,6 +1210,14 @@ describe('Sala with the shelf', () => {
     expect(within(sheet).getAllByRole('button').map((b) => b.querySelector('.sala-sheet-name')?.textContent)).toEqual(['Bobina di prova'])
   })
 
+  it('starts on the first reel when the remembered reel is now a family, and remembers that reel instead', async () => {
+    localStorage.setItem(REEL_KEY, 'Famiglia di prova')
+    await db.putLooks(shelfLibrary().all)
+    render(<Sala />)
+    await waitFor(() => expect(reelButton()).toHaveAccessibleName('Bobina di prova'))
+    await waitFor(() => expect(localStorage.getItem(REEL_KEY)).toBe('Bobina di prova'))
+  })
+
   it('offers no "Scaffale" when the library holds no family', async () => {
     await db.putLooks([look('a', 'Uno', 1970, null, 'Bobina di prova')])
     render(<Sala />)

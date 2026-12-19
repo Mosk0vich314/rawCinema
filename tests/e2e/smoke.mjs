@@ -60,6 +60,17 @@ const SECOND_FAMILY = 'Seconda famiglia'
 const SECOND_FAMILY_STOCKS = 3
 const TEST_STOCK = 'Pellicola 3'
 
+/**
+ * Waits until the photo shows the look asked for (aria-busy turns false) and the dip that brings it in has started
+ * and ended: the dip's copy of the previous picture stays over the photo for DIP_MS + DRY_MS.
+ */
+async function waitForDip(page) {
+  await page.waitForFunction(() => document.querySelector('[role="img"][aria-label^="Foto: "]')?.getAttribute('aria-busy') === 'false')
+  const dip = page.locator('.sala-dip')
+  await dip.waitFor({ state: 'attached', timeout: 2_000 })
+  await dip.waitFor({ state: 'detached', timeout: DIP_MS + DRY_MS + 5_000 })
+}
+
 /** Runs fn(database) on the app's IndexedDB in the page and closes it afterwards. */
 const inDatabase = (page, fn, arg) =>
   page.evaluate(
@@ -444,6 +455,8 @@ async function main() {
           await page.keyboard.press('Escape')
           await reels.waitFor({ state: 'detached' })
 
+          // The frame in the middle of the strip, read while it is still marked: the stock takes the mark away.
+          const centred = await strip.locator('[role="option"][aria-selected="true"]').getAttribute('aria-label')
           await shelfButton.click()
           const shelf = page.getByRole('dialog', { name: 'Scaffale delle pellicole' })
           await shelf.waitFor({ state: 'visible' })
@@ -464,8 +477,7 @@ async function main() {
           await label.waitFor({ state: 'visible' })
           const labelTitle = await label.getByRole('heading', { level: 2 }).textContent()
           check(labelTitle === TEST_STOCK, `the label shows "${labelTitle}", not "${TEST_STOCK}"`)
-          await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
-          await page.waitForTimeout(DIP_MS + DRY_MS + 200) // the dip has ended and dried
+          await waitForDip(page)
           const labelShot = join(SHOTS, 'scaffale-etichetta.png')
           await page.screenshot({ path: labelShot })
           shots.push(labelShot)
@@ -484,10 +496,24 @@ async function main() {
           const cut = bar.slice(1).filter((b) => b.cut).map((b) => b.text)
           check(cut.length === 0, `bottom bar labels cut: ${cut.join(', ')}`)
 
-          const centre = await strip.evaluate((list) => Math.round(list.scrollLeft / parseFloat(list.style.getPropertyValue('--sala-strip-pitch'))))
-          await strip.getByRole('option').nth(centre).click()
+          // The mounted frame nearest the middle of the strip, wherever along the reel the strip rests.
+          const middle = await strip.evaluate((list) => {
+            const box = list.getBoundingClientRect()
+            const mid = box.left + box.width / 2
+            const off = [...list.querySelectorAll('[role="option"]')].map((o) => {
+              const r = o.getBoundingClientRect()
+              return Math.abs(r.left + r.width / 2 - mid)
+            })
+            return off.indexOf(Math.min(...off))
+          })
+          const frame = strip.getByRole('option').nth(middle)
+          const tapped = await frame.getAttribute('aria-label')
+          check(tapped === centred, `the frame in the middle is "${tapped}", not "${centred}" as before the stock`)
+          await frame.click()
           await card.waitFor({ state: 'visible' })
           check(!(await label.count()), 'the label still shows after a tap on the centre frame')
+          check((await frame.getAttribute('aria-selected')) === 'true', 'the tapped centre frame is not marked')
+          await waitForDip(page)
         } finally {
           // The steps after this one, and a second run in this browser, find the library as it was.
           await removeLooksById(page, 'e2e-shelf-').catch(() => {})
