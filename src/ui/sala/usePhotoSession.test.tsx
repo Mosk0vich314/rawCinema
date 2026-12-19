@@ -44,7 +44,7 @@ function Harness() {
 
 const storeCamera = () =>
   db.putCamera({ model: MODEL, profileName: 'Adobe Standard', bytes: buildDcp(profileTags({ 50708: MODEL, 50936: 'Adobe Standard' })) })
-const openPhoto = (name = 'DSC01985.ARW') => act(async () => session.open(toFile(name, 'raw bytes')))
+const openPhoto = (name = 'foto-prova.ARW') => act(async () => session.open(toFile(name, 'raw bytes')))
 const lastCamera = () => renderer.setCamera.mock.lastCall?.[0] as { temperature: number; tint: number } | null
 
 beforeEach(async () => {
@@ -99,10 +99,27 @@ describe('usePhotoSession white balance', () => {
     await storeCamera()
     await openPhoto()
     act(() => session.setWhiteBalance({ temperature: 3000, tint: 0 }))
-    await openPhoto('DSC02047.ARW')
+    await openPhoto('altra-prova.ARW')
     expect(session.whiteBalance).toBeNull()
     expect(lastCamera()?.temperature).not.toBe(3000)
     expect(session.camera).toBe(lastCamera())
+  })
+
+  it('keeps the open photo\'s camera profile basis when opening another photo fails', async () => {
+    await storeCamera()
+    await openPhoto()
+    act(() => session.setWhiteBalance({ temperature: 3000, tint: 0 }))
+    const before = lastCamera()
+    act(() => session.setWhiteBalance(null))
+    vi.mocked(decodeRaw).mockImplementationOnce(async () => ({ ...image(), neutral: [0.3, 1, 0.9] }))
+    renderer.setImage.mockImplementationOnce(() => {
+      throw new Error('no memory for the texture')
+    })
+    await openPhoto('altra-prova.ARW')
+    expect(session.error).toContain('no memory for the texture')
+    expect(session.photo?.name).toBe('foto-prova.ARW')
+    act(() => session.setWhiteBalance({ temperature: 3000, tint: 0 }))
+    expect(lastCamera()).toEqual(before)
   })
 
   it('exports with the chosen white balance and draws the preview with it again afterwards', async () => {

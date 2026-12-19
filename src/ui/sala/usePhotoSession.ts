@@ -172,14 +172,17 @@ export function usePhotoSession(): PhotoSession {
     }
     const image = await decodeRaw(bytes.slice(0), { half: true })
     let camera: CameraLookup
+    let basis = basisRef.current
     if (known) camera = known
     else {
       const { dcp, ...looked } = await cameraFor(image)
       camera = looked
-      basisRef.current = dcp && looked.camera ? { dcp, neutral: image.neutral, asShotCamera: looked.camera } : null
+      basis = dcp && looked.camera ? { dcp, neutral: image.neutral, asShotCamera: looked.camera } : null
     }
     renderer.setImage(image)
     renderer.setCamera(camera.camera)
+    // Only once the renderer holds the new photo: a failed open leaves the old photo with its own basis.
+    basisRef.current = basis
     previewRef.current = image
     setPreview(image)
     return camera
