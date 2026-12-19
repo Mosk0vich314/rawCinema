@@ -7,7 +7,8 @@ import { compareImages } from '../domain/compare/ciede2000'
 import { layerDifferences } from '../domain/compare/layerDifferences'
 import { boxDownscale, factorFor, measureImages, type RgbaImage } from '../domain/compare/measure'
 import { parseCrsXmp } from '../domain/crs/parseXmp'
-import { cameraTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
+import { cameraTransform, neutralOfWhiteBalance, whiteBalanceTransform, type CameraTransform } from '../domain/dcp/cameraTransform'
+import { buildDcp, profileTags } from '../domain/dcp/dcp.testutil'
 import { parseDcp, type DcpProfile } from '../domain/dcp/parseDcp'
 import type { RgbTable } from '../domain/crs/rgbTable'
 import { lookFromPreset, type Look, type LookSettings } from '../domain/look/look'
@@ -932,6 +933,31 @@ const harness = {
   /** The base tone curve evaluated on the CPU. */
   baseCurve(x: number): number {
     return baseCurve(x)
+  },
+
+  /**
+   * Camera transforms of the synthetic camera profile of the unit tests (dcp.testutil.ts, invented matrices) for an
+   * invented as-shot neutral: as shot, and for the white balance at temperature and tint (whiteBalanceTransform, the
+   * gains folded in), with the camera neutral of that white balance. For renderPatch's camera.
+   */
+  whiteBalanceCameras(spec: { asShot: [number, number, number]; temperature: number; tint: number }): {
+    asShot: SyntheticCamera
+    chosen: SyntheticCamera
+    neutral: number[]
+  } {
+    const profile = parseDcp(buildDcp(profileTags()))
+    const plain = (t: CameraTransform): SyntheticCamera => ({
+      cameraToProPhoto: [...t.cameraToProPhoto],
+      hueSatDims: t.hueSatDims,
+      hueSat: Array.from(t.hueSat),
+      ...(t.lookTable && t.lookTableDims ? { lookTableDims: t.lookTableDims, lookTable: Array.from(t.lookTable) } : {}),
+      baselineExposureOffset: t.baselineExposureOffset,
+    })
+    return {
+      asShot: plain(cameraTransform(profile, spec.asShot)),
+      chosen: plain(whiteBalanceTransform(profile, spec.asShot, spec.temperature, spec.tint)),
+      neutral: neutralOfWhiteBalance(profile, spec.temperature, spec.tint),
+    }
   },
 
   /** Renders a one-row synthetic image and returns its sRGB 0..255 triples. */
