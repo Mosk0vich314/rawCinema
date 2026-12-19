@@ -2,7 +2,7 @@
 
 import type { CSSProperties } from 'react'
 import type { Look } from '../../domain/look/look'
-import { familyName, spineHue } from '../../domain/look/shelf'
+import { familyName, spineColor } from '../../domain/look/shelf'
 import './sala.css'
 
 /** The stock's title, its family on a muted line, the base profile and the description when they are not empty, then
@@ -13,7 +13,7 @@ export function StockLabel({ look, notes, modified = false }: { look: Look; note
     <section
       className="sala-label"
       aria-label="Etichetta della pellicola"
-      style={{ '--sala-spine': `hsl(${spineHue(family)} 42% 46%)` } as CSSProperties}
+      style={{ '--sala-spine': spineColor(family) } as CSSProperties}
     >
       <span className="sala-label-spine" aria-hidden="true" />
       <div className="sala-label-text">

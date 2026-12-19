@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { isCorrection, type Look } from './look'
 import { OTHER_REEL, reelsOf } from './reels'
-import { familyName, shelfOf, spineHue } from './shelf'
+import { familyName, shelfOf, spineColor, spineHue } from './shelf'
 
 function makeLook(over: Partial<Look> & { id: string }): Look {
   return {
@@ -93,5 +93,13 @@ describe('spineHue', () => {
 
   it('differs for two different names', () => {
     expect(spineHue('Famiglia A')).not.toBe(spineHue('Famiglia B'))
+  })
+})
+
+describe('spineColor', () => {
+  it('is an hsl colour of the name\'s hue, the same for the same name', () => {
+    expect(spineColor('Famiglia A')).toBe(`hsl(${spineHue('Famiglia A')} 42% 46%)`)
+    expect(spineColor('Famiglia A')).toBe(spineColor('Famiglia A'))
+    expect(spineColor('Famiglia A')).not.toBe(spineColor('Famiglia B'))
   })
 })

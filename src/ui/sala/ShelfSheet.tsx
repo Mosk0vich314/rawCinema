@@ -1,8 +1,8 @@
 // The shelf of the film stocks, rising from the bottom of the screen: one fold-out section per family, a box per stock.
 
-import { useEffect, useRef, type CSSProperties } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { Look } from '../../domain/look/look'
-import { spineHue, type Family } from '../../domain/look/shelf'
+import { spineColor, type Family } from '../../domain/look/shelf'
 import './sala.css'
 
 /** A shelf holding at most this many stocks opens every family; a larger one opens only the family of the current stock. */
@@ -23,9 +23,13 @@ export function ShelfSheet(props: {
   const total = families.reduce((sum, family) => sum + family.looks.length, 0)
   const holdsCurrent = (family: Family) => currentId !== null && family.looks.some((look) => look.id === currentId)
   const current = families.find(holdsCurrent)
-  // Which families start open: all of them on a small shelf, else the one holding the current stock (or the first).
-  const openFamily = total <= SHELF_OPEN_ALL ? null : (current ?? families[0])
-  const isOpen = (family: Family) => openFamily === null || family === openFamily
+  // Which families start open, decided once on mount: all of them on a small shelf, else the one holding the current
+  // stock (or the first). Afterwards the user's own toggling stands, whatever currentId does.
+  const [initiallyOpen] = useState<Set<string>>(() => {
+    const open = total <= SHELF_OPEN_ALL ? families : [current ?? families[0]]
+    return new Set(open.flatMap((family) => (family ? [family.name] : [])))
+  })
+  const isOpen = (family: Family) => initiallyOpen.has(family.name)
   // The box that takes focus on mount: the current one, else the first of the first open family.
   const focusId = current ? currentId : (families.find(isOpen)?.looks[0]?.id ?? null)
 
@@ -65,7 +69,7 @@ export function ShelfSheet(props: {
               key={family.name}
               className="sala-shelf-family"
               open={isOpen(family)}
-              style={{ '--sala-spine': `hsl(${spineHue(family.name)} 42% 46%)` } as CSSProperties}
+              style={{ '--sala-spine': spineColor(family.name) } as CSSProperties}
             >
               <summary>
                 <span className="sala-shelf-family-name">{family.name}</span>

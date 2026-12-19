@@ -24,6 +24,9 @@ export function shelfOf(looks: Look[]): Family[] {
     .sort((a, b) => a.name.localeCompare(b.name))
 }
 
+/** The colour of a family's spine, from its stable hue: the only saturated colour on the shelf. */
+export const spineColor = (name: string): string => `hsl(${spineHue(name)} 42% 46%)`
+
 /** A stable hue (0..359) for a family's spine: FNV-1a, 32 bit, over the UTF-16 code units of the name. */
 export function spineHue(name: string): number {
   let hash = 0x811c9dc5

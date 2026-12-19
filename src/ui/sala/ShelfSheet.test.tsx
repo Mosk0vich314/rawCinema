@@ -110,6 +110,16 @@ describe('ShelfSheet', () => {
     expect(openStates(container)).toEqual([false, true])
   })
 
+  it('keeps the families as they are when currentId changes while the sheet is open', () => {
+    const big = [family('Famiglia A', 20), family('Famiglia B', SHELF_OPEN_ALL + 1 - 20)]
+    const { container, rerender } = render(
+      <ShelfSheet families={big} currentId={null} onPick={noop} onClose={noop} />,
+    )
+    expect(openStates(container)).toEqual([true, false])
+    rerender(<ShelfSheet families={big} currentId="Famiglia B 2" onPick={noop} onClose={noop} />)
+    expect(openStates(container)).toEqual([true, false])
+  })
+
   it('moves focus to the current box', () => {
     render(<ShelfSheet families={families} currentId="Mistral 2" onPick={noop} onClose={noop} />)
     expect(screen.getByRole('button', { name: 'Mistral 2' })).toHaveFocus()
