@@ -6,8 +6,9 @@
 // offline: imports the real film profiles, the RNI CINEMA looks and the camera profile from their folders (read in
 // place, never copied), opens a sample photo in the sala, moves the strip to the first look, waits for it on the photo
 // and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. In the banco it moves
-// Esposizione, checks that the photo changed, saves the edit as a new look, finds it on the strip and deletes it again
-// through the save sheet, leaving neither the look nor a draft behind. Then it adds a
+// Esposizione, checks that the photo changed, saves screenshots of the banco (banco.png, and banco-bande.png with the
+// Bande section open), saves the edit as a new look, finds it on the strip and deletes it again through the save
+// sheet, leaving neither the look nor a draft behind. Then it adds a
 // second reel of copies of an imported look (in the browser's own storage, under made-up names), rests the strip far
 // along the first reel and picks the second one: the strip must open on "Originale" with the photo back to the
 // original (a jump the strip makes itself was once reported as the user's choice). Any request to a host other than
@@ -336,6 +337,14 @@ async function main() {
             changed = !(await canvas.screenshot()).equals(unchanged)
           }
           check(changed, 'the photo did not change after moving Esposizione')
+          const bancoShot = join(SHOTS, 'banco.png')
+          await page.screenshot({ path: bancoShot })
+          shots.push(bancoShot)
+          await tabs.getByRole('tab', { name: 'Bande', exact: true }).click()
+          await page.getByRole('radiogroup', { name: 'Bande di colore' }).waitFor({ state: 'visible' })
+          const bandsShot = join(SHOTS, 'banco-bande.png')
+          await page.screenshot({ path: bandsShot })
+          shots.push(bandsShot)
 
           await page.getByRole('button', { name: 'Salva', exact: true }).click()
           await sheet.getByLabel('Titolo').fill(TEST_LOOK)
