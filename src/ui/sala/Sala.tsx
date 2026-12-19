@@ -156,7 +156,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
    * ("Originale" when it is not there); apply puts that frame's look on the photo at once. When lookId is the stock on
    * the photo: if the shelf still holds it, the stock stays on, as stored now, and the centre stays where it was; if it
    * is still stored but no longer on the shelf (its family became a reel), its reel is shown centred on it and it is
-   * applied.
+   * applied; if it is gone, the centre stays where it was (within the reel's frames) and that frame is applied.
    */
   function showLooks(all: Look[], lookId: string | null, options: { toItsReel?: boolean; apply?: boolean } = {}): void {
     const next = reelsOf(all)
@@ -167,14 +167,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     const its = (options.toItsReel || moved) && lookId !== null ? next.findIndex((r) => r.looks.some((l) => l.id === lookId)) : -1
     if (its !== -1) index = its
     const nextFrames = framesOf(next[index] ?? null)
-    const frame = kept ? Math.min(centreRef.current, nextFrames.length - 1) : frameOfLook(next[index] ?? null, lookId)
+    const keepsCentre = kept !== null || (onStock && its === -1)
+    const frame = keepsCentre ? Math.min(centreRef.current, nextFrames.length - 1) : frameOfLook(next[index] ?? null, lookId)
     setLooks(all)
     setLoaded(true)
     setReelIndex(index)
     setCentre(frame)
     setStock(kept)
     if (kept) setApplied(kept)
-    else if (options.apply || moved) setApplied(nextFrames[frame] ?? null)
+    else if (options.apply || onStock) setApplied(nextFrames[frame] ?? null)
   }
 
   useEffect(() => {

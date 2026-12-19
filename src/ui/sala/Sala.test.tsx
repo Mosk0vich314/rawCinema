@@ -1412,8 +1412,8 @@ describe('Sala with the shelf', () => {
     expect(within(reels).getAllByRole('button').map((b) => b.querySelector('.sala-sheet-name')?.textContent)).toEqual(['Bobina di prova', OWN_GROUP])
   })
 
-  it('keeps the stock, as stored again, after an import that still holds it, and shows the card after one that does not', async () => {
-    const { all, aurora } = shelfLibrary()
+  it('keeps the stock, as stored again, after an import that still holds it, and applies the centre frame after one that does not', async () => {
+    const { all, uno, aurora } = shelfLibrary()
     await db.putLooks(all)
     const { rerender } = render(<Sala libraryVersion={0} />)
     await openPhoto()
@@ -1434,8 +1434,28 @@ describe('Sala with the shelf', () => {
     rerender(<Sala libraryVersion={2} />)
     await screen.findByRole('region', { name: 'Scheda del look' })
     expect(screen.queryByRole('region', { name: 'Etichetta della pellicola' })).toBeNull()
-    expect(cardTitle()).toBe('Originale')
-    await waitFor(() => expect(drawn().at(-1)).toEqual(NO_LOOK.recipe))
+    expect(cardTitle()).toBe('Uno')
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+    expect(strip().scrollLeft).toBe(PITCH)
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(uno)))
+    await waitApplied()
+  })
+
+  it('clamps the kept centre to the reel when an import drops the stock and shortens the reel', async () => {
+    const { all, due, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    const { rerender } = render(<Sala libraryVersion={0} />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Due' })
+    centreOn(2)
+    await waitApplied()
+    pickStock('Aurora 200')
+    await waitApplied()
+    await db.deleteLook(aurora.id)
+    await db.deleteLook(due.id)
+    rerender(<Sala libraryVersion={1} />)
+    await screen.findByRole('region', { name: 'Scheda del look' })
+    expect(cardTitle()).toBe('Uno')
     await waitApplied()
   })
 
