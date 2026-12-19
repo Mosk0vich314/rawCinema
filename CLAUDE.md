@@ -185,8 +185,10 @@ Status (2026-12-18): the first pass of Stage 2 (plan Tasks 1 to 10) is built on 
 not pushed: the sala screen has replaced the Stage 1 bare screen, and `npm run e2e` passes with the real files on
 Berserker314. It awaits the phone trial (plan Task 11): the user reads the strip timings off the phone (tap the name
 "rawCinema" at the top) and reports them. `FRAME_CAP = 120` kept frames (`src/engine/thumb/frameQueue.ts`) is
-provisional until that readout; a title-only mode for very large reels is decided then. The working ledger is the
-git-ignored `.superpowers/sdd/2026-12-18-stage2-sala/progress.md`.
+provisional until that readout; a title-only mode for very large reels is decided then. With the film shelf
+(2026-12-19, below) the large RNI families are no longer rendered on the strip, so `FRAME_CAP` concerns only the
+cinema reels and the title-only mode is no longer needed for those families. The working ledger is the git-ignored
+`.superpowers/sdd/2026-12-18-stage2-sala/progress.md`.
 
 ## Stage 3 (2026-12-19)
 
@@ -211,6 +213,11 @@ top of the current look, with a switch "sopra il look attuale" in the sheet, is 
 has no design yet. Design: `docs/superpowers/specs/2026-12-19-scaffale-design.md`. Plan:
 `docs/superpowers/plans/2026-12-19-scaffale.md`.
 
+A group is a reel when one of its looks carries a year or was created in the app (`isReelGroup` in
+`src/domain/look/reels.ts`); every other group is a shelf family. An imported look counts by the year of its imported
+record (`importedOriginal`, when it has one), so a year typed onto a stock through the banco's "Aggiorna" leaves its
+family on the shelf.
+
 Status (2026-12-19): built on branch `scaffale`, not merged, not pushed and not seen on the phone. The working ledger
 is the git-ignored `.superpowers/sdd/2026-12-19-scaffale/progress.md`.
 
@@ -233,6 +240,10 @@ is the git-ignored `.superpowers/sdd/2026-12-19-scaffale/progress.md`.
   been compared with Lightroom, and it is untested on the phone (`docs/notes/2026-12-fidelity.md`). Whether the
   chosen balance should be remembered per photo is not decided; it resets when another photo is opened.
 - One camera profile per camera model is stored: importing a second `.dcp` for the same model replaces the first.
+- A draft on a stock from the shelf is not marked on the shelf's boxes; it is seen only when the stock is put on the
+  photo again (its label then says "· modificato").
+- The card credits whose third label is "Emulsione:" are parsed only after the presets are imported again: looks
+  already stored keep the card they were imported with.
 
 ## Related repositories (siblings of this one)
 
