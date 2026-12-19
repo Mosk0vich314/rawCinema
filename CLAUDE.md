@@ -5,7 +5,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands and layout (stages 1 to 3)
 
 The web app lives at the repository root. The repository was created on 2026-12-14 to carry `HANDOFF.md`, the record
-of the brainstorming; that session is closed and `HANDOFF.md` is now only a pointer to the spec, the plan and the notes.
+of the brainstorming; `HANDOFF.md` was removed after the session it carried.
 
 - `npm run dev`, `npm test` (Vitest, jsdom), `npm run typecheck`, `npm run build` (`tsc -b && vite build`, writes
   `dist/` with `manifest.webmanifest` and `sw.js`), `npm run preview`.
@@ -19,7 +19,11 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   the first look until its frame is rendered, a screenshot of the sala (`sala.png`, in the screenshot folder outside
   the repository), the export, the banco (Esposizione moved, the photo changed, screenshots `banco.png` and
   `banco-bande.png` with the Bande section open in the same folder, the edit saved as a new look, found on the strip
-  and deleted again, leaving no look or draft behind) and a change of reel from far along the strip; then
+  and deleted again, leaving no look or draft behind), the shelf (two made-up families written into the app's storage:
+  left out of the reel sheet, the sheet with the first family open and the second closed, screenshot `scaffale.png`,
+  a stock picked and its label shown, screenshot `scaffale-etichetta.png`, the four buttons of the bottom bar inside
+  the screen without overlapping, a tap on the strip's centre frame bringing the card back, the families deleted again)
+  and a change of reel from far along the strip; then
   `tests/e2e/update.mjs`: two builds whose decoder worker differs, served one after the other, check that the open
   app still opens photos after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting
   version only when no photo is open and nothing runs). Neither `test:gpu` nor `e2e`
@@ -35,8 +39,10 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context),
   `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
   sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
-  press for the original), `FilmStrip`, `LookCard`, `ReelSheet` and `Readout`; the banco, stage 3, is described
-  below), `src/domain/look/reels.ts` (looks grouped into reels), `src/harness` (entry of the GPU test page).
+  press for the original), `FilmStrip`, `LookCard`, `ReelSheet`, `ShelfSheet` (the film shelf), `StockLabel` (the
+  label of a stock on the photo) and `Readout`; the banco, stage 3, is described below), `src/domain/look/reels.ts`
+  (looks grouped into reels: the groups holding a dated or created look) and `src/domain/look/shelf.ts` (the other
+  groups, the shelf families), `src/harness` (entry of the GPU test page).
   `tests/gpu` and `tests/e2e` hold the browser tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
 - The banco di sviluppo (stage 3): `src/domain/banco` (`controls.ts` the catalogue of the sliders with range, neutral
   value and track kind; `draft.ts` the working copy of a look and its conversion back to a look), `src/ui/banco`
@@ -189,11 +195,24 @@ replaced by seven sections (Pellicola, Luce, Colore, Bande, Curve, Viraggio, Eff
 parameter, and the edit is a draft of the look on the photo that is saved as a new look or over an own look. Design:
 `docs/superpowers/specs/2026-12-19-stage3-banco-design.md`. Plan: `docs/superpowers/plans/2026-12-19-stage3-banco.md`.
 
-Status (2026-12-19): stage 3 (plan Tasks 1 to 12) is built on branch `stage3-banco`, pushed as a work-in-progress
-branch but not merged and not deployed. The findings of the final review of the whole branch were fixed on the same
+Status (2026-12-19): stage 3 (plan Tasks 1 to 12) is built on branch `stage3-banco`, merged into `main` and deployed
+on 2026-12-19. The findings of the final review of the whole branch were fixed on the same
 day (report in the git-ignored `.superpowers/sdd/2026-12-19-stage3-banco/final-fix-report.md`). It awaits the phone
 trial (plan Task 13); nobody has looked at the banco on the phone. The working ledger is the git-ignored
 `.superpowers/sdd/2026-12-19-stage3-banco/progress.md`.
+
+## The film shelf (2026-12-19)
+
+The RNI preset groups that are film stocks, not films, leave the strip for a shelf: "Bobine" lists only the cinema
+reels, and with a photo open "Scaffale" in the bottom bar opens the sheet "Scaffale delle pellicole", one fold-out
+family per group and a box per stock. The user chose variant A of `docs/design/stage2/09-scaffale.html`: a stock
+picked on the shelf replaces the look on the photo and shows a film-box label instead of the card. Stacking a stock on
+top of the current look, with a switch "sopra il look attuale" in the sheet, is the next step the user approved; it
+has no design yet. Design: `docs/superpowers/specs/2026-12-19-scaffale-design.md`. Plan:
+`docs/superpowers/plans/2026-12-19-scaffale.md`.
+
+Status (2026-12-19): built on branch `scaffale`, not merged, not pushed and not seen on the phone. The working ledger
+is the git-ignored `.superpowers/sdd/2026-12-19-scaffale/progress.md`.
 
 ## Open items
 

@@ -8,7 +8,10 @@
 // and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. In the banco it moves
 // Esposizione, checks that the photo changed, saves screenshots of the banco (banco.png, and banco-bande.png with the
 // Bande section open), saves the edit as a new look, finds it on the strip and deletes it again through the save
-// sheet, leaving neither the look nor a draft behind. Then it adds a
+// sheet, leaving neither the look nor a draft behind. On the shelf it adds two made-up families of copies of an imported
+// look, checks that the reel sheet leaves them out, opens the shelf (screenshot scaffale.png), puts a stock on the
+// photo (screenshot scaffale-etichetta.png with its label), checks that the four buttons of the bottom bar fit the
+// screen, taps the strip's centre frame to bring the card back and deletes the copies again. Then it adds a
 // second reel of copies of an imported look (in the browser's own storage, under made-up names), rests the strip far
 // along the first reel and picks the second one: the strip must open on "Originale" with the photo back to the
 // original (a jump the strip makes itself was once reported as the user's choice). Any request to a host other than
@@ -49,6 +52,13 @@ const REST_MS = 150
 const FULL_SIZE = [5504, 4128]
 /** The look the banco step saves and deletes again. */
 const TEST_LOOK = 'Prova e2e'
+/** The made-up shelf families the shelf step adds: more stocks than SHELF_OPEN_ALL (src/ui/sala/ShelfSheet.tsx), so
+ *  that the sheet opens only the first family. */
+const TEST_FAMILY = 'Scaffale di prova'
+const TEST_FAMILY_STOCKS = 40
+const SECOND_FAMILY = 'Seconda famiglia'
+const SECOND_FAMILY_STOCKS = 3
+const TEST_STOCK = 'Pellicola 3'
 
 /** Runs fn(database) on the app's IndexedDB in the page and closes it afterwards. */
 const inDatabase = (page, fn, arg) =>
@@ -93,6 +103,41 @@ const removeLooks = (page, title, keep) =>
       })
     },
     { t: title, keep },
+  )
+
+/** Stores copies of the first stored look with a film profile, each with the fields given (id, title, ...); resolves
+ *  how many looks were stored before. */
+const putLookCopies = (page, copies) =>
+  inDatabase(
+    page,
+    async (database, all, copies) => {
+      const looks = await all('looks')
+      const model = looks.find((l) => l.profileUuid)
+      const tx = database.transaction('looks', 'readwrite')
+      for (const copy of copies) tx.objectStore('looks').put({ ...model, ...copy })
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve
+        tx.onerror = () => reject(tx.error)
+      })
+      return looks.length
+    },
+    copies,
+  )
+
+/** Deletes the stored looks whose ids start with prefix. */
+const removeLooksById = (page, prefix) =>
+  inDatabase(
+    page,
+    async (database, all, prefix) => {
+      const ids = (await all('looks')).filter((l) => l.id.startsWith(prefix)).map((l) => l.id)
+      const tx = database.transaction('looks', 'readwrite')
+      for (const id of ids) tx.objectStore('looks').delete(id)
+      await new Promise((resolve, reject) => {
+        tx.oncomplete = resolve
+        tx.onerror = () => reject(tx.error)
+      })
+    },
+    prefix,
   )
 
 class Failure extends Error {}
@@ -165,7 +210,7 @@ async function main() {
   const pageErrors = []
   const foreign = new Set()
   const real = realFiles()
-  const expected = real ? 7 : 3
+  const expected = real ? 8 : 3
   try {
     await mkdir(SHOTS, { recursive: true })
     preview = await startPreview()
@@ -369,6 +414,83 @@ async function main() {
         } finally {
           // A failed step must not leave its look behind for the steps after it, or for a second run in this browser.
           await removeLooks(page, TEST_LOOK, before).catch(() => {})
+        }
+      })
+
+      await step('shelf', async () => {
+        const footer = page.locator('footer.sala-bottom')
+        const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
+        const shelfButton = page.getByRole('button', { name: 'Scaffale', exact: true })
+        const label = page.getByRole('region', { name: 'Etichetta della pellicola' })
+        const card = page.getByRole('region', { name: 'Scheda del look' })
+        try {
+          // Two families of copies of an imported look, undated, written straight into the app's storage.
+          const copies = [
+            ...Array.from({ length: TEST_FAMILY_STOCKS }, (_, i) => ({ id: 'e2e-shelf-' + i, title: 'Pellicola ' + (i + 1), year: null, group: TEST_FAMILY })),
+            ...Array.from({ length: SECOND_FAMILY_STOCKS }, (_, i) => ({ id: 'e2e-shelf-b-' + i, title: 'Pellicola B' + (i + 1), year: null, group: SECOND_FAMILY })),
+          ]
+          await putLookCopies(page, copies)
+          await page.reload()
+          await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+          await strip.waitFor({ state: 'visible', timeout: 60_000 })
+          await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+          await shelfButton.waitFor({ state: 'visible' })
+
+          await footer.locator('button').first().click()
+          const reels = page.getByRole('dialog', { name: 'Bobine' })
+          await reels.waitFor({ state: 'visible' })
+          const reelNames = await reels.locator('.sala-sheet-name').allTextContents()
+          check(!reelNames.includes(TEST_FAMILY) && !reelNames.includes(SECOND_FAMILY), `the reel sheet lists a shelf family: ${reelNames.length} reels`)
+          await page.keyboard.press('Escape')
+          await reels.waitFor({ state: 'detached' })
+
+          await shelfButton.click()
+          const shelf = page.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+          await shelf.waitFor({ state: 'visible' })
+          const families = await shelf.locator('details').evaluateAll((all) =>
+            all.map((d) => ({ name: d.querySelector('.sala-shelf-family-name')?.textContent, open: d.open })),
+          )
+          check(
+            JSON.stringify(families) === JSON.stringify([{ name: TEST_FAMILY, open: true }, { name: SECOND_FAMILY, open: false }]),
+            `the shelf's families: ${JSON.stringify(families)}`,
+          )
+          await page.waitForTimeout(300) // the sheet has risen
+          const shelfShot = join(SHOTS, 'scaffale.png')
+          await page.screenshot({ path: shelfShot })
+          shots.push(shelfShot)
+
+          await shelf.getByRole('button', { name: TEST_STOCK, exact: true }).click()
+          await shelf.waitFor({ state: 'detached' })
+          await label.waitFor({ state: 'visible' })
+          const labelTitle = await label.getByRole('heading', { level: 2 }).textContent()
+          check(labelTitle === TEST_STOCK, `the label shows "${labelTitle}", not "${TEST_STOCK}"`)
+          await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+          await page.waitForTimeout(DIP_MS + DRY_MS + 200) // the dip has ended and dried
+          const labelShot = join(SHOTS, 'scaffale-etichetta.png')
+          await page.screenshot({ path: labelShot })
+          shots.push(labelShot)
+
+          const bar = await footer.locator('button').evaluateAll((all) =>
+            all.map((b) => {
+              const r = b.getBoundingClientRect()
+              return { text: b.textContent.trim(), left: r.left, right: r.right, cut: b.scrollWidth > b.clientWidth }
+            }),
+          )
+          const width = await page.evaluate(() => document.documentElement.clientWidth)
+          check(bar.length === 4, `the bottom bar holds ${bar.length} buttons, not 4`)
+          check(bar.every((b) => b.left >= 0 && b.right <= width), `a bottom bar button leaves the screen: ${JSON.stringify(bar.map((b) => [b.left, b.right]))}`)
+          check(bar.every((b, i) => i === 0 || b.left >= bar[i - 1].right - 0.5), `bottom bar buttons overlap: ${JSON.stringify(bar.map((b) => [b.left, b.right]))}`)
+          // The reel name may end in an ellipsis; the three fixed labels may not.
+          const cut = bar.slice(1).filter((b) => b.cut).map((b) => b.text)
+          check(cut.length === 0, `bottom bar labels cut: ${cut.join(', ')}`)
+
+          const centre = await strip.evaluate((list) => Math.round(list.scrollLeft / parseFloat(list.style.getPropertyValue('--sala-strip-pitch'))))
+          await strip.getByRole('option').nth(centre).click()
+          await card.waitFor({ state: 'visible' })
+          check(!(await label.count()), 'the label still shows after a tap on the centre frame')
+        } finally {
+          // The steps after this one, and a second run in this browser, find the library as it was.
+          await removeLooksById(page, 'e2e-shelf-').catch(() => {})
         }
       })
 
