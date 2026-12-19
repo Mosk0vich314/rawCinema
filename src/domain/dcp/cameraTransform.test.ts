@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { cameraTransform, neutralFromCamMul } from './cameraTransform'
+import {
+  cameraTransform,
+  neutralFromCamMul,
+  neutralOfWhiteBalance,
+  sliderToTemperature,
+  TEMPERATURE_RANGE,
+  temperatureToSlider,
+  TINT_RANGE,
+  whiteBalanceTransform,
+} from './cameraTransform'
 import { buildDcp, COLOR_1, COLOR_2, FORWARD_1, FORWARD_2, hsvTable, profileTags, type DcpTagValue } from './dcp.testutil'
 import { parseDcp, type DcpProfile } from './parseDcp'
 
@@ -148,5 +157,116 @@ describe('cameraTransform', () => {
 
   it('rejects a calibration illuminant it has no temperature for', () => {
     expect(() => cameraTransform(profile({ 50778: [255] }), AS_SHOT)).toThrow('255')
+  })
+})
+
+
+describe('white balance', () => {
+  const NEUTRALS: [number, number, number][] = [
+    [0.5, 1, 0.6],
+    [0.4, 1, 0.8],
+  ]
+
+  /** The first clamp of the base shader (base.frag.glsl): camera RGB through the matrix, clipped to 0..1. */
+  const render = (m: number[], camera: number[]) => apply(m, camera).map((c) => Math.min(1, Math.max(0, c)))
+
+  it('gives back the neutral whose temperature and tint cameraTransform estimated', () => {
+    const p = profile()
+    for (const n of NEUTRALS) {
+      const t = cameraTransform(p, n)
+      const back = neutralOfWhiteBalance(p, t.temperature, t.tint)
+      back.forEach((v, i) => expect(Math.abs(v - n[i])).toBeLessThan(1e-3))
+    }
+  })
+
+  it('leaves the as-shot transform unchanged when the white balance is the as-shot one', () => {
+    const p = profile()
+    for (const n of NEUTRALS) {
+      const t = cameraTransform(p, n)
+      const wb = whiteBalanceTransform(p, n, t.temperature, t.tint)
+      wb.cameraToProPhoto.forEach((v, i) => expect(Math.abs(v - t.cameraToProPhoto[i])).toBeLessThan(1e-4))
+      expect(wb.temperature).toBe(t.temperature)
+      expect(wb.tint).toBe(t.tint)
+    }
+  })
+
+  it('renders a grey warmer at a higher temperature', () => {
+    const p = profile()
+    for (const n of NEUTRALS) {
+      const t = cameraTransform(p, n)
+      const [r, , b] = apply(whiteBalanceTransform(p, n, t.temperature * 1.5, t.tint).cameraToProPhoto, [0.3, 0.3, 0.3])
+      expect(r).toBeGreaterThan(b)
+      const [rc, , bc] = apply(whiteBalanceTransform(p, n, t.temperature / 1.5, t.tint).cameraToProPhoto, [0.3, 0.3, 0.3])
+      expect(bc).toBeGreaterThan(rc)
+    }
+  })
+
+  it('keeps a pixel clipped by the sensor neutral', () => {
+    const p = profile()
+    for (const n of NEUTRALS) {
+      for (const kelvin of [3000, 12000]) {
+        const out = render(whiteBalanceTransform(p, n, kelvin, 0).cameraToProPhoto, [1, 1, 1])
+        expect(Math.max(...out) / Math.min(...out)).toBeLessThan(1.01)
+      }
+    }
+  })
+
+  it('keeps the exposure of a grey that is neutral under the chosen white balance', () => {
+    const p = profile()
+    for (const n of NEUTRALS) {
+      for (const kelvin of [3000, 12000]) {
+        const wb = whiteBalanceTransform(p, n, kelvin, 0)
+        const neutral = neutralOfWhiteBalance(p, kelvin, 0)
+        // Decoded camera RGB of a 18 % grey under this light: raw 0.18 * neutral, divided by the as-shot neutral.
+        const camera = neutral.map((v, i) => (0.18 * v) / n[i])
+        const out = render(wb.cameraToProPhoto, camera).map((c) => c * 2 ** wb.baselineExposureOffset)
+        for (const c of out) expect(Math.abs(c / 0.18 - 1)).toBeLessThan(0.02)
+      }
+    }
+  })
+
+  it('adds no exposure at the as-shot white balance', () => {
+    const p = profile({ 51109: [0.5] })
+    for (const n of NEUTRALS) {
+      const t = cameraTransform(p, n)
+      const wb = whiteBalanceTransform(p, n, t.temperature, t.tint)
+      // log2 of the smallest gain, which is 1 at the as-shot white balance.
+      expect(Math.abs(wb.baselineExposureOffset - 0.5)).toBeLessThan(1e-6)
+    }
+  })
+
+  it('returns the requested temperature and tint', () => {
+    const wb = whiteBalanceTransform(profile(), NEUTRALS[0], 4321, -12)
+    expect(wb.temperature).toBe(4321)
+    expect(wb.tint).toBe(-12)
+  })
+
+  it('clamps temperature and tint to their ranges', () => {
+    const p = profile()
+    expect(TEMPERATURE_RANGE).toEqual([2000, 50000])
+    expect(TINT_RANGE).toEqual([-150, 150])
+    expect(neutralOfWhiteBalance(p, 1000, 0)).toEqual(neutralOfWhiteBalance(p, 2000, 0))
+    expect(neutralOfWhiteBalance(p, 90000, 0)).toEqual(neutralOfWhiteBalance(p, 50000, 0))
+    expect(neutralOfWhiteBalance(p, 5000, 400)).toEqual(neutralOfWhiteBalance(p, 5000, 150))
+    expect(neutralOfWhiteBalance(p, 5000, -400)).toEqual(neutralOfWhiteBalance(p, 5000, -150))
+    const wb = whiteBalanceTransform(p, NEUTRALS[0], 90000, -400)
+    expect(wb.temperature).toBe(50000)
+    expect(wb.tint).toBe(-150)
+  })
+
+  it('maps the temperature to a slider even in mired', () => {
+    expect(temperatureToSlider(2000)).toBe(0)
+    expect(temperatureToSlider(50000)).toBeCloseTo(1, 12)
+    const t5000 = temperatureToSlider(5000)
+    expect(t5000).toBeGreaterThan(0.55)
+    expect(t5000).toBeLessThan(0.75)
+    // Even in mired: halfway along the slider is halfway between 500 and 20 mired.
+    expect(1e6 / sliderToTemperature(0.5)).toBeCloseTo(260, 9)
+    for (const k of [2000, 2856, 5000, 6504, 12000, 50000]) expect(sliderToTemperature(temperatureToSlider(k))).toBeCloseTo(k, 6)
+    for (const s of [0, 0.1, 0.5, 0.9, 1]) expect(temperatureToSlider(sliderToTemperature(s))).toBeCloseTo(s, 12)
+    expect(temperatureToSlider(1000)).toBe(0)
+    expect(temperatureToSlider(90000)).toBe(1)
+    expect(sliderToTemperature(-0.5)).toBe(2000)
+    expect(sliderToTemperature(1.5)).toBeCloseTo(50000, 6)
   })
 })

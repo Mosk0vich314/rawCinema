@@ -75,6 +75,10 @@ const ROBERTSON: readonly (readonly [number, number, number, number])[] = [
 /** Adobe's tint units per unit of uv distance from the Planckian locus (DNG SDK, dng_temperature.cpp). */
 const TINT_SCALE = -3000
 
+/** Lightroom's ranges of the white balance sliders: kelvin, and tint units. */
+export const TEMPERATURE_RANGE: [number, number] = [2000, 50000]
+export const TINT_RANGE: [number, number] = [-150, 150]
+
 /** Camera neutral (the raw RGB of a white surface, green 1) from LibRaw's white balance multipliers. */
 export function neutralFromCamMul(camMul: number[]): [number, number, number] {
   const [r, g, b] = camMul
@@ -103,6 +107,68 @@ export function cameraTransform(dcp: DcpProfile, neutral: [number, number, numbe
     baselineExposureOffset: dcp.baselineExposureOffset,
     hasToneCurve: dcp.toneCurve !== undefined,
   }
+}
+
+/**
+ * Camera neutral (green 1) of the white point with this temperature and tint, both clamped to their ranges: the
+ * inverse of `robertson` gives the white point, the colour matrices interpolated at the temperature give its camera
+ * RGB. cameraTransform(dcp, neutral) estimates the same temperature and tint back.
+ */
+export function neutralOfWhiteBalance(dcp: DcpProfile, temperature: number, tint: number): [number, number, number] {
+  const kelvin = clamp(temperature, ...TEMPERATURE_RANGE)
+  const g = calibrationWeight(kelvin, illuminantTemperature(dcp.illuminant1), illuminantTemperature(dcp.illuminant2))
+  const n = apply(blend(dcp.colorMatrix1, dcp.colorMatrix2, g), xyToXyz(whitePoint(kelvin, clamp(tint, ...TINT_RANGE))))
+  if (!n.every((v) => Number.isFinite(v) && v > 0)) throw new Error(`no camera neutral for ${kelvin} K, tint ${tint}`)
+  return [n[0] / n[1], 1, n[2] / n[1]]
+}
+
+/**
+ * The transform for a photo decoded with the as-shot white balance applied (camera RGB divided by `asShot`) but
+ * shown with another one: cameraTransform at the new neutral, with the gains asShot[i] / neutral[i] folded into its
+ * matrix, divided by the smallest gain m so that every gain is at least 1, and log2(m) added to the exposure offset,
+ * which the renderer applies after clipping the matrix's output to 0..1. Mid-tones keep their exposure.
+ *
+ * A pixel the sensor clipped comes out neutral but at m of white, not at white: the decode has already applied the
+ * as-shot balance and clipped every channel at 1, so what lay above that is lost. Gains of at least 1 keep such a pixel
+ * at or above 1 in every channel (for a matrix whose negative entries are small) until the renderer clips it to a
+ * neutral 1, and the exposure offset then lowers it with everything else. Temperature and tint are the requested ones, clamped to their ranges.
+ */
+export function whiteBalanceTransform(
+  dcp: DcpProfile,
+  asShot: [number, number, number],
+  temperature: number,
+  tint: number,
+): CameraTransform {
+  if (!asShot.every((v) => Number.isFinite(v) && v > 0)) throw new Error(`invalid camera neutral ${asShot}`)
+  const kelvin = clamp(temperature, ...TEMPERATURE_RANGE)
+  const tintUnits = clamp(tint, ...TINT_RANGE)
+  const neutral = neutralOfWhiteBalance(dcp, kelvin, tintUnits)
+  const t = cameraTransform(dcp, neutral)
+  const gains = asShot.map((a, i) => a / neutral[i])
+  const smallest = Math.min(...gains)
+  return {
+    ...t,
+    temperature: kelvin,
+    tint: tintUnits,
+    cameraToProPhoto: t.cameraToProPhoto.map((v, i) => (v * gains[i % 3]) / smallest),
+    baselineExposureOffset: t.baselineExposureOffset + Math.log2(smallest),
+  }
+}
+
+/** Position 0..1 of a temperature on the slider, even in mired across TEMPERATURE_RANGE (clamped). */
+export function temperatureToSlider(kelvin: number): number {
+  const [warm, cool] = TEMPERATURE_RANGE.map((k) => 1e6 / k)
+  return clamp((warm - 1e6 / clamp(kelvin, ...TEMPERATURE_RANGE)) / (warm - cool), 0, 1)
+}
+
+/** Temperature at slider position t (clamped to 0..1); the inverse of temperatureToSlider. */
+export function sliderToTemperature(t: number): number {
+  const [warm, cool] = TEMPERATURE_RANGE.map((k) => 1e6 / k)
+  return 1e6 / (warm - clamp(t, 0, 1) * (warm - cool))
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v))
 }
 
 function illuminantTemperature(code: number): number {
@@ -172,6 +238,51 @@ function robertson([x, y]: [number, number]): { temperature: number; tint: numbe
     lastDv = dv
   }
   throw new Error('unreachable')
+}
+
+/**
+ * White point (CIE xy) of a temperature and tint: the inverse of `robertson`. Starts from the DNG SDK's
+ * construction (dng_temperature::Get_xy_coord: the locus point and isotemperature direction interpolated linearly in
+ * mired, moved along that direction by the tint), which `robertson` does not invert exactly because it interpolates
+ * by distance to the lines; Newton steps in CIE 1960 uv then make robertson(result) match to rounding, so that the
+ * as-shot temperature and tint give back the as-shot neutral.
+ */
+function whitePoint(temperature: number, tint: number): [number, number] {
+  const mired = 1e6 / temperature
+  const offset = tint / TINT_SCALE
+  let i = 0
+  while (i < ROBERTSON.length - 2 && mired >= ROBERTSON[i + 1][0]) i++
+  const [m0, u0, v0, s0] = ROBERTSON[i]
+  const [m1, u1, v1, s1] = ROBERTSON[i + 1]
+  const f = (m1 - mired) / (m1 - m0) // weight of line i
+  const l0 = Math.hypot(1, s0)
+  const l1 = Math.hypot(1, s1)
+  const du = f / l0 + (1 - f) / l1
+  const dv = (f * s0) / l0 + ((1 - f) * s1) / l1
+  const dl = Math.hypot(du, dv)
+  let uv: [number, number] = [u0 * f + u1 * (1 - f) + (du / dl) * offset, v0 * f + v1 * (1 - f) + (dv / dl) * offset]
+
+  const residual = ([u, v]: [number, number]): [number, number] => {
+    const r = robertson(uvToXy(u, v))
+    return [1e6 / r.temperature - mired, r.tint - tint]
+  }
+  const h = 1e-7
+  for (let pass = 0; pass < 20; pass++) {
+    const [e0, e1] = residual(uv)
+    if (Math.abs(e0) < 1e-9 && Math.abs(e1) < 1e-9) break
+    const [a0, a1] = residual([uv[0] + h, uv[1]])
+    const [b0, b1] = residual([uv[0], uv[1] + h])
+    // Jacobian of (mired, tint) with respect to (u, v), by forward differences.
+    const [j00, j10, j01, j11] = [(a0 - e0) / h, (a1 - e1) / h, (b0 - e0) / h, (b1 - e1) / h]
+    const det = j00 * j11 - j01 * j10
+    uv = [uv[0] - (j11 * e0 - j01 * e1) / det, uv[1] - (j00 * e1 - j10 * e0) / det]
+  }
+  return uvToXy(...uv)
+}
+
+function uvToXy(u: number, v: number): [number, number] {
+  const d = 2 * u - 8 * v + 4
+  return [(3 * u) / d, (2 * v) / d]
 }
 
 /** Scales each row so the matrix maps camera (1, 1, 1) exactly to XYZ D50, as the specification requires. */
