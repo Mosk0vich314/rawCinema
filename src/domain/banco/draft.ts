@@ -159,14 +159,14 @@ const fromDraft = (d: Draft) => ({
   settings: cloneSettings(d.settings),
 })
 
-/** A new look of the user's: it joins the group of the look it started from, or "I miei look". */
-export function asNewLook(d: Draft, base: Look | null, id: string, now: string): Look {
+/** A new look of the user's: it joins the given group, by default the group of the look it started from, or "I miei look". */
+export function asNewLook(d: Draft, base: Look | null, id: string, now: string, group: string = base?.group ?? OWN_GROUP): Look {
   return {
     ...fromDraft(d),
     id,
     origin: 'created',
     modifiedInApp: false,
-    group: base?.group ?? OWN_GROUP,
+    group,
     importedAt: now,
     updatedAt: now,
   }

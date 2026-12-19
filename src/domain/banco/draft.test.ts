@@ -171,6 +171,12 @@ describe('asNewLook', () => {
     expect(asNewLook(draftOf(null, T0), null, 'new-2', T1).group).toBe(OWN_GROUP)
   })
 
+  it('takes the group from the fifth argument when given', () => {
+    const base = makeLook({ group: 'Altro gruppo' })
+    expect(asNewLook(draftOf(base, T0), base, 'new-3', T1, OWN_GROUP).group).toBe(OWN_GROUP)
+    expect(asNewLook(draftOf(base, T0), base, 'new-4', T1).group).toBe('Altro gruppo')
+  })
+
   it('does not share curves with the draft', () => {
     const base = makeLook()
     const d = draftOf(base, T0)

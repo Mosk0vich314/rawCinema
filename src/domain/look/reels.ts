@@ -9,10 +9,16 @@ export interface Reel {
 /** The name of the reel that holds looks stored with no preset group. */
 export const OTHER_REEL = 'Altri look'
 
-/** groupLooks order; the group '' is named OTHER_REEL; corrections are left out; no empty reel. */
+/**
+ * A group is a cinema reel when one of its looks carries a year (the user's cinema looks) or was created in the app.
+ * Every other group of imported looks is a family of film stocks, shown on the shelf (see shelf.ts).
+ */
+export const isReelGroup = (looks: Look[]): boolean => looks.some((l) => l.year !== null || l.origin === 'created')
+
+/** groupLooks order, reel groups only; the group '' is named OTHER_REEL; corrections are left out; no empty reel. */
 export function reelsOf(looks: Look[]): Reel[] {
   return groupLooks(looks)
-    .filter((g) => g.looks.length > 0)
+    .filter((g) => g.looks.length > 0 && isReelGroup(g.looks))
     .map((g) => ({ name: g.group === '' ? OTHER_REEL : g.group, looks: g.looks }))
 }
 

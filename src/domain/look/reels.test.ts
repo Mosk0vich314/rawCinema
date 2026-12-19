@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Look } from './look'
-import { framesOf, frameOfLook, OTHER_REEL, reelsOf, startReel } from './reels'
+import { framesOf, frameOfLook, isReelGroup, OTHER_REEL, reelsOf, startReel } from './reels'
 
 function makeLook(over: Partial<Look> & { id: string }): Look {
   return {
@@ -24,10 +24,10 @@ function makeLook(over: Partial<Look> & { id: string }): Look {
 const correction = (id: string, group?: string) => makeLook({ id, year: null, title: id, group })
 
 const library: Look[] = [
-  makeLook({ id: 'plain', year: null, title: 'Plain', profileUuid: 'P1' }),
+  makeLook({ id: 'plain', year: null, origin: 'created', title: 'Plain', profileUuid: 'P1' }),
   makeLook({ id: 'b-1', year: 1980, title: 'B', group: 'Gruppo datato' }),
   makeLook({ id: 'a-1', year: 1975, title: 'A', group: 'Gruppo datato' }),
-  makeLook({ id: 'c-1', year: null, title: 'C', group: 'Altro gruppo', profileUuid: 'P2' }),
+  makeLook({ id: 'c-1', year: null, origin: 'created', title: 'C', group: 'Altro gruppo', profileUuid: 'P2' }),
   correction('fade', 'Altro gruppo'),
 ]
 
@@ -48,6 +48,48 @@ describe('reelsOf', () => {
   it('gives no reels for a library of corrections only, or an empty one', () => {
     expect(reelsOf([correction('x'), correction('y', 'G')])).toEqual([])
     expect(reelsOf([])).toEqual([])
+  })
+})
+
+describe('isReelGroup', () => {
+  const undated = (id: string, over: Partial<Look> = {}) =>
+    makeLook({ id, year: null, title: id, profileUuid: 'P1', group: 'Famiglia di prova', ...over })
+
+  it('is false for imported looks with a film profile and no year', () => {
+    expect(isReelGroup([undated('a'), undated('b')])).toBe(false)
+  })
+
+  it('is true when one look has a year', () => {
+    expect(isReelGroup([undated('a'), undated('b', { year: 1990 })])).toBe(true)
+  })
+
+  it('is true when one look was created in the app, even with no year', () => {
+    expect(isReelGroup([undated('a'), undated('b', { origin: 'created' })])).toBe(true)
+  })
+})
+
+describe('reelsOf and shelf families', () => {
+  const undated = (id: string, group: string) =>
+    makeLook({ id, year: null, title: id, profileUuid: 'P1', group })
+
+  it('leaves out a group of undated imported looks', () => {
+    const looks = [undated('a', 'Famiglia di prova'), makeLook({ id: 'd', group: 'Gruppo datato' })]
+    expect(reelsOf(looks).map((r) => r.name)).toEqual(['Gruppo datato'])
+  })
+
+  it('keeps a group with one dated look, or one created look', () => {
+    const looks = [
+      undated('a', 'Mista'),
+      makeLook({ id: 'b', year: 1990, title: 'B', group: 'Mista', profileUuid: 'P1' }),
+      undated('c', 'Creata'),
+      makeLook({ id: 'd', origin: 'created', year: null, title: 'D', group: 'Creata' }),
+    ]
+    expect(reelsOf(looks).map((r) => r.name).sort()).toEqual(['Creata', 'Mista'])
+  })
+
+  it('gives startReel 0 for the name of a family that is not a reel', () => {
+    const looks = [undated('a', 'Famiglia di prova'), makeLook({ id: 'd', group: 'Gruppo datato' })]
+    expect(startReel(reelsOf(looks), 'Famiglia di prova')).toBe(0)
   })
 })
 

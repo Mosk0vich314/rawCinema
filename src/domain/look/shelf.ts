@@ -1,0 +1,35 @@
+import { groupLooks, type Look } from './look'
+import { isReelGroup, OTHER_REEL } from './reels'
+
+/** A group of imported film-stock looks that is not a cinema reel: one row of the shelf. */
+export interface Family {
+  name: string
+  looks: Look[]
+}
+
+/** The family a look belongs to: its preset group, or OTHER_REEL when it has none. */
+export const familyName = (look: Look): string => (look.group ? look.group : OTHER_REEL)
+
+/**
+ * The groups that are not reels (see isReelGroup), corrections left out: families by name, looks by title, the
+ * group '' named OTHER_REEL.
+ */
+export function shelfOf(looks: Look[]): Family[] {
+  return groupLooks(looks)
+    .filter((g) => g.looks.length > 0 && !isReelGroup(g.looks))
+    .map((g) => ({
+      name: g.group === '' ? OTHER_REEL : g.group,
+      looks: [...g.looks].sort((a, b) => a.title.localeCompare(b.title)),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name))
+}
+
+/** A stable hue (0..359) for a family's spine: FNV-1a, 32 bit, over the UTF-16 code units of the name. */
+export function spineHue(name: string): number {
+  let hash = 0x811c9dc5
+  for (let i = 0; i < name.length; i++) {
+    hash ^= name.charCodeAt(i)
+    hash = Math.imul(hash, 0x01000193)
+  }
+  return (hash >>> 0) % 360
+}
