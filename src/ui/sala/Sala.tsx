@@ -7,7 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import type { ChangeEvent, ReactNode } from 'react'
 import { db } from '../../data/db'
 import { createDraftRecipes, createLookRecipes, NO_LOOK, type LookRecipe } from '../../data/lookRecipes'
-import { asNewLook, asUpdate, draftOf, isChanged, lookOfDraft, ORIGINALE, restoreOriginal } from '../../domain/banco/draft'
+import { asNewLook, asUpdate, cardDiffers, draftOf, isChanged, lookOfDraft, ORIGINALE, restoreOriginal } from '../../domain/banco/draft'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { Look } from '../../domain/look/look'
 import { frameOfLook, framesOf, reelsOf, startReel } from '../../domain/look/reels'
@@ -311,7 +311,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   }
 
   function onLeftBanco() {
-    if (appliedDraft && !isChanged(appliedDraft, applied)) drafts.drop(appliedKey)
+    if (appliedDraft && !isChanged(appliedDraft, applied) && !cardDiffers(appliedDraft, applied)) drafts.drop(appliedKey)
     const reduced = reducedRef.current
     if (wbChangedRef.current && reduced) {
       // The frames follow the photo's new white balance now, not while the slider moved.
@@ -472,7 +472,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             onDiscard={() => drafts.drop(appliedKey)}
             onClose={bancoMode.close}
           />
-          {bancoMode.saveOpen && <SaveSheet draft={bancoDraft} base={applied} onAction={onSaveAction} onClose={bancoMode.closeSave} />}
+          {bancoMode.saveOpen && (
+            <SaveSheet
+              draft={bancoDraft}
+              base={applied}
+              onAction={onSaveAction}
+              onCard={(card) => drafts.set({ ...bancoDraft, card, updatedAt: new Date().toISOString() })}
+              onClose={bancoMode.closeSave}
+            />
+          )}
         </>
       )}
       {!banco && (

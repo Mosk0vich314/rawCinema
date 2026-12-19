@@ -1,14 +1,15 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { draftOf } from '../../domain/banco/draft'
+import { draftOf, editValue, type Draft } from '../../domain/banco/draft'
 import type { Look } from '../../domain/look/look'
 import { SaveSheet } from './SaveSheet'
 import { NOW, lookWith } from './banco.testutil'
 
-function setup(base: Look | null = lookWith(), over: { onClose?: () => void } = {}) {
+function setup(base: Look | null = lookWith(), over: { onClose?: () => void; draft?: Draft } = {}) {
   const onAction = vi.fn()
+  const onCard = vi.fn()
   const onClose = over.onClose ?? vi.fn()
-  const view = render(<SaveSheet draft={draftOf(base, NOW)} base={base} onAction={onAction} onClose={onClose} />)
-  return { onAction, onClose, ...view }
+  const view = render(<SaveSheet draft={over.draft ?? draftOf(base, NOW)} base={base} onAction={onAction} onCard={onCard} onClose={onClose} />)
+  return { onAction, onCard, onClose, ...view }
 }
 
 const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement
@@ -127,6 +128,37 @@ describe('SaveSheet', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Tieni' }))
     expect(onAction).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Elimina questo look' })).toBeInTheDocument()
+  })
+
+  it('reports every change of the card, trimmed, so that the draft keeps it', () => {
+    const { onCard } = setup()
+    fireEvent.change(field('Titolo'), { target: { value: ' Nuovo titolo ' } })
+    expect(onCard).toHaveBeenLastCalledWith({ ...draftOf(lookWith(), NOW).card, title: 'Nuovo titolo' })
+    fireEvent.change(field('Note'), { target: { value: 'Altre note' } })
+    expect(onCard).toHaveBeenLastCalledWith({ ...draftOf(lookWith(), NOW).card, title: 'Nuovo titolo', description: 'Altre note' })
+  })
+
+  it('reports an invalid year as the year the draft already had, and an empty one as null', () => {
+    const { onCard } = setup()
+    const year = draftOf(lookWith(), NOW).card.year
+    fireEvent.change(field('Anno'), { target: { value: '19' } })
+    expect(onCard.mock.lastCall![0].year).toBe(year)
+    fireEvent.change(field('Anno'), { target: { value: '1975' } })
+    expect(onCard.mock.lastCall![0].year).toBe(1975)
+    fireEvent.change(field('Anno'), { target: { value: '' } })
+    expect(onCard.mock.lastCall![0].year).toBeNull()
+  })
+
+  it('says that "Ripristina l\'originale" also drops the unsaved edits, when there are some', () => {
+    const { importedOriginal: _drop, ...original } = lookWith()
+    const updated: Look = { ...lookWith(), modifiedInApp: true, importedOriginal: original }
+    const plain = setup(updated)
+    fireEvent.click(screen.getByRole('button', { name: "Ripristina l'originale" }))
+    expect(screen.queryByText(/modifiche non salvate/)).toBeNull()
+    plain.unmount()
+    setup(updated, { draft: editValue(draftOf(updated, NOW), 'Exposure2012', 1, NOW) })
+    fireEvent.click(screen.getByRole('button', { name: "Ripristina l'originale" }))
+    expect(screen.getByText(/modifiche non salvate/)).toBeInTheDocument()
   })
 
   it('closes on Escape and on a tap on the backdrop, not on a tap inside', () => {

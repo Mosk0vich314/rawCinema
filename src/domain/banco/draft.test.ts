@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { OWN_GROUP, type Look } from '../look/look'
 import {
-  ORIGINALE, asNewLook, asUpdate, changedSections, draftOf, editFilm, editFlag, editValue, isChanged, lookOfDraft,
+  ORIGINALE, asNewLook, asUpdate, cardDiffers, changedSections, draftOf, editFilm, editFlag, editValue, isChanged, lookOfDraft,
   restoreOriginal, savedValue,
 } from './draft'
 
@@ -101,6 +101,24 @@ describe('isChanged', () => {
     expect(isChanged(editFilm(d, { uuid: 'film-1', name: 'Pellicola' }, 0.5, T1), base)).toBe(true)
     expect(isChanged(editFilm(d, null, 1, T1), base)).toBe(true)
     expect(isChanged({ ...d, card: { ...d.card, title: 'Altro' } }, base)).toBe(false)
+  })
+})
+
+describe('cardDiffers', () => {
+  it('is false right after draftOf and true once a card field differs from the base', () => {
+    const base = makeLook()
+    const d = draftOf(base, T0)
+    expect(cardDiffers(d, base)).toBe(false)
+    expect(cardDiffers({ ...d, card: { ...d.card, title: 'Altro' } }, base)).toBe(true)
+    expect(cardDiffers({ ...d, card: { ...d.card, year: null } }, base)).toBe(true)
+    expect(cardDiffers({ ...d, card: { ...d.card, description: '' } }, base)).toBe(true)
+    expect(cardDiffers(editValue(d, 'Contrast2012', 20, T1), base)).toBe(false)
+  })
+
+  it('compares the card of the frame with no look with an empty card', () => {
+    const d = draftOf(null, T0)
+    expect(cardDiffers(d, null)).toBe(false)
+    expect(cardDiffers({ ...d, card: { ...d.card, director: 'C' } }, null)).toBe(true)
   })
 })
 

@@ -1,9 +1,10 @@
 // The sheet that saves a look: the card text to fill in and the ways to keep the draft (a new look, an update of the
 // base, going back to the imported record, deleting a look of the user's). It rises from the bottom like the reel
-// sheet (../sala/ReelSheet.tsx); the sala opens it and carries out the action it reports.
+// sheet (../sala/ReelSheet.tsx); the sala opens it and carries out the action it reports. The card text belongs to the
+// draft: every change goes out through onCard, so that closing the sheet without saving keeps what was typed.
 
 import { useEffect, useRef, useState } from 'react'
-import type { Draft } from '../../domain/banco/draft'
+import { cardDiffers, isChanged, type Draft } from '../../domain/banco/draft'
 import type { Look } from '../../domain/look/look'
 import '../sala/sala.css'
 import './banco.css'
@@ -34,9 +35,11 @@ export function SaveSheet(props: {
   draft: Draft
   base: Look | null
   onAction(a: SaveAction): void
+  /** The card as typed, trimmed; a year that is not valid yet keeps the draft's year. */
+  onCard(card: Card): void
   onClose(): void
 }) {
-  const { draft, base, onAction, onClose } = props
+  const { draft, base, onAction, onCard, onClose } = props
   const [title, setTitle] = useState(draft.card.title)
   const [year, setYear] = useState(draft.card.year === null ? '' : String(draft.card.year))
   const [cinematographer, setCinematographer] = useState(draft.card.cinematographer)
@@ -83,7 +86,21 @@ export function SaveSheet(props: {
     description: description.trim(),
   })
 
+  /** The fields with one of them replaced, reported to the draft. */
+  function change(field: 'title' | 'year' | 'cinematographer' | 'director' | 'description', text: string) {
+    const fields = { title, year, cinematographer, director, description, [field]: text }
+    const typedYear = parseYear(fields.year)
+    onCard({
+      title: fields.title.trim(),
+      year: typedYear === undefined ? draft.card.year : typedYear,
+      cinematographer: fields.cinematographer.trim(),
+      director: fields.director.trim(),
+      description: fields.description.trim(),
+    })
+  }
+
   const canRestore = Boolean(base?.importedOriginal)
+  const unsaved = isChanged(draft, base) || cardDiffers(draft, base)
   const canDelete = base?.origin === 'created'
 
   return (
@@ -99,7 +116,15 @@ export function SaveSheet(props: {
         <div className="banco-save-body">
           <label className="banco-field">
             <span>Titolo</span>
-            <input ref={titleRef} type="text" value={title} onChange={(e) => setTitle(e.target.value)} />
+            <input
+              ref={titleRef}
+              type="text"
+              value={title}
+              onChange={(e) => {
+                setTitle(e.target.value)
+                change('title', e.target.value)
+              }}
+            />
           </label>
           <label className="banco-field">
             <span>Anno</span>
@@ -109,7 +134,10 @@ export function SaveSheet(props: {
               value={year}
               aria-invalid={yearInvalid}
               aria-describedby={yearInvalid ? 'banco-year-error' : undefined}
-              onChange={(e) => setYear(e.target.value)}
+              onChange={(e) => {
+                setYear(e.target.value)
+                change('year', e.target.value)
+              }}
             />
           </label>
           {yearInvalid && (
@@ -119,15 +147,36 @@ export function SaveSheet(props: {
           )}
           <label className="banco-field">
             <span>Fotografia</span>
-            <input type="text" value={cinematographer} onChange={(e) => setCinematographer(e.target.value)} />
+            <input
+              type="text"
+              value={cinematographer}
+              onChange={(e) => {
+                setCinematographer(e.target.value)
+                change('cinematographer', e.target.value)
+              }}
+            />
           </label>
           <label className="banco-field">
             <span>Regia</span>
-            <input type="text" value={director} onChange={(e) => setDirector(e.target.value)} />
+            <input
+              type="text"
+              value={director}
+              onChange={(e) => {
+                setDirector(e.target.value)
+                change('director', e.target.value)
+              }}
+            />
           </label>
           <label className="banco-field">
             <span>Note</span>
-            <textarea rows={3} value={description} onChange={(e) => setDescription(e.target.value)} />
+            <textarea
+              rows={3}
+              value={description}
+              onChange={(e) => {
+                setDescription(e.target.value)
+                change('description', e.target.value)
+              }}
+            />
           </label>
 
           <button type="button" className="banco-save-primary" disabled={!canSave} onClick={() => onAction({ kind: 'new', card: card() })}>
@@ -141,7 +190,13 @@ export function SaveSheet(props: {
 
           {question ? (
             <div className="banco-save-confirm" role="group" aria-label="Conferma">
-              <span>{question === 'restore' ? "Tornare al look com'era all'importazione?" : 'Eliminare questo look?'}</span>
+              <span>
+                {question === 'delete'
+                  ? 'Eliminare questo look?'
+                  : unsaved
+                    ? "Tornare al look com'era all'importazione? Le modifiche non salvate si perdono."
+                    : "Tornare al look com'era all'importazione?"}
+              </span>
               <button type="button" onClick={() => onAction({ kind: question })}>
                 {question === 'restore' ? 'Ripristina' : 'Elimina'}
               </button>

@@ -4,7 +4,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { SECTIONS, controlsOf, type Control, type SectionId } from '../../domain/banco/controls'
-import { changedSections, editFlag, isChanged, type Draft } from '../../domain/banco/draft'
+import { cardDiffers, changedSections, editFlag, isChanged, type Draft } from '../../domain/banco/draft'
 import {
   TINT_RANGE,
   TEMPERATURE_RANGE,
@@ -163,8 +163,11 @@ export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDr
   const keepRef = useRef<HTMLButtonElement>(null)
   const wasConfirming = useRef(false)
 
-  const changed = isChanged(draft, base)
+  // The card text typed in the save sheet is part of the draft too: it counts as a change.
+  const changed = isChanged(draft, base) || cardDiffers(draft, base)
   const dots = changedSections(draft, base)
+  // Nothing left to undo: the question goes, so that it does not come back by itself with the next edit.
+  if (confirming && !changed) setConfirming(false)
 
   useEffect(() => {
     tabRefs.current.get(section)?.scrollIntoView?.({ inline: 'center', block: 'nearest', behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
@@ -255,7 +258,7 @@ export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDr
       ))}
 
       <div className="banco-bottom">
-        {confirming && changed ? (
+        {confirming ? (
           <div className="banco-confirm" role="group" aria-label="Conferma">
             <span>Annullare tutte le modifiche a questo look?</span>
             <button

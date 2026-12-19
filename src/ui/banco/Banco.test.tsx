@@ -124,6 +124,24 @@ describe('Banco', () => {
     expect(screen.queryByText('Annullare tutte le modifiche a questo look?')).toBeNull()
   })
 
+  it('counts a changed card text as a change: "· modificato" and "Annulla tutto"', () => {
+    const draft = draftOf(base, NOW)
+    setup({ draft: { ...draft, card: { ...draft.card, description: 'Altre note' } } })
+    expect(screen.getByText('· modificato')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Annulla tutto' })).toBeEnabled()
+  })
+
+  it('drops the question when the draft stops being changed, so that it does not come back by itself', () => {
+    const { rerender } = setup({ draft: changed() })
+    fireEvent.click(screen.getByRole('button', { name: 'Annulla tutto' }))
+    expect(screen.getByText('Annullare tutte le modifiche a questo look?')).toBeInTheDocument()
+    rerender({ draft: draftOf(base, NOW) })
+    expect(screen.queryByText('Annullare tutte le modifiche a questo look?')).toBeNull()
+    rerender({ draft: changed() })
+    expect(screen.queryByText('Annullare tutte le modifiche a questo look?')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Annulla tutto' })).toBeEnabled()
+  })
+
   it('shows the before/after hint', () => {
     setup()
     expect(screen.getByText('tieni premuto: prima / dopo')).toBeInTheDocument()

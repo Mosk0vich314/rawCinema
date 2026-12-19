@@ -33,6 +33,8 @@ const cardOf = (look: Look): Card => ({
   description: look.description,
 })
 
+const EMPTY_CARD: Card = { title: '', year: null, cinematographer: '', director: '', description: '' }
+
 /** The working copy of a look, or a neutral one for the frame with no look. */
 export function draftOf(look: Look | null, now: string): Draft {
   if (!look) {
@@ -42,7 +44,7 @@ export function draftOf(look: Look | null, now: string): Draft {
       profileName: '',
       profileAmount: 1,
       settings: { values: {}, flags: {}, curves: {} },
-      card: { title: '', year: null, cinematographer: '', director: '', description: '' },
+      card: { ...EMPTY_CARD },
       updatedAt: now,
     }
   }
@@ -121,6 +123,12 @@ const filmDiffers = (d: Draft, base: Look | null): boolean =>
 /** Whether the draft differs from the base in settings, film or amount (the card text does not count). */
 export function isChanged(d: Draft, base: Look | null): boolean {
   return filmDiffers(d, base) || curvesDiffer(d, base) || differingKeys(d, base).length > 0
+}
+
+/** Whether the draft's card text differs from the base's (from an empty card for the frame with no look). */
+export function cardDiffers(d: Draft, base: Look | null): boolean {
+  const saved = base ? cardOf(base) : EMPTY_CARD
+  return (Object.keys(saved) as (keyof Card)[]).some((k) => d.card[k] !== saved[k])
 }
 
 /** The sections of the banco that hold a change, for the dots on their tabs. */
