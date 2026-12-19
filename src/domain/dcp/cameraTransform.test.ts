@@ -254,6 +254,21 @@ describe('white balance', () => {
     expect(wb.tint).toBe(-150)
   })
 
+  it('gives a usable transform at the corners of the ranges', () => {
+    // Warm and magenta (2000 K, +150) puts the white point's camera blue below zero on the synthetic profile.
+    const p = profile()
+    for (const kelvin of TEMPERATURE_RANGE) {
+      for (const tint of TINT_RANGE) {
+        const n = neutralOfWhiteBalance(p, kelvin, tint)
+        expect(n[1]).toBe(1)
+        for (const v of n) expect(Number.isFinite(v) && v > 0).toBe(true)
+        const wb = whiteBalanceTransform(p, NEUTRALS[0], kelvin, tint)
+        for (const v of wb.cameraToProPhoto) expect(Number.isFinite(v)).toBe(true)
+        expect(Number.isFinite(wb.baselineExposureOffset)).toBe(true)
+      }
+    }
+  })
+
   it('maps the temperature to a slider even in mired', () => {
     expect(temperatureToSlider(2000)).toBe(0)
     expect(temperatureToSlider(50000)).toBeCloseTo(1, 12)

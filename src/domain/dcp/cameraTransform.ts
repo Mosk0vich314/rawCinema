@@ -112,13 +112,17 @@ export function cameraTransform(dcp: DcpProfile, neutral: [number, number, numbe
 /**
  * Camera neutral (green 1) of the white point with this temperature and tint, both clamped to their ranges: the
  * inverse of `robertson` gives the white point, the colour matrices interpolated at the temperature give its camera
- * RGB. cameraTransform(dcp, neutral) estimates the same temperature and tint back.
+ * RGB. cameraTransform(dcp, neutral) estimates the same temperature and tint back. A white point far off the camera's
+ * gamut can give a channel at or below zero; as the DNG SDK does (dng_color_spec::SetWhiteXY), the camera white is
+ * scaled so its largest entry is 1 and every entry pinned to [0.001, 1] before green is brought back to 1.
  */
 export function neutralOfWhiteBalance(dcp: DcpProfile, temperature: number, tint: number): [number, number, number] {
   const kelvin = clamp(temperature, ...TEMPERATURE_RANGE)
   const g = calibrationWeight(kelvin, illuminantTemperature(dcp.illuminant1), illuminantTemperature(dcp.illuminant2))
-  const n = apply(blend(dcp.colorMatrix1, dcp.colorMatrix2, g), xyToXyz(whitePoint(kelvin, clamp(tint, ...TINT_RANGE))))
-  if (!n.every((v) => Number.isFinite(v) && v > 0)) throw new Error(`no camera neutral for ${kelvin} K, tint ${tint}`)
+  const white = apply(blend(dcp.colorMatrix1, dcp.colorMatrix2, g), xyToXyz(whitePoint(kelvin, clamp(tint, ...TINT_RANGE))))
+  if (!white.every(Number.isFinite)) throw new Error(`no camera neutral for ${kelvin} K, tint ${tint}`)
+  const largest = Math.max(...white)
+  const n = white.map((v) => clamp(largest > 0 ? v / largest : 0, 0.001, 1))
   return [n[0] / n[1], 1, n[2] / n[1]]
 }
 
