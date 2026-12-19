@@ -1,5 +1,6 @@
 import { openDB } from 'idb'
 import { beforeEach, describe, expect, it } from 'vitest'
+import { waitFor } from '@testing-library/react'
 import { db } from './db'
 import type { StoredCamera, StoredProfile } from './db'
 import { resetDb } from './db.testutil'
@@ -116,6 +117,33 @@ describe('db', () => {
     expect(await db.getProfile('A')).toEqual(profile('A'))
     expect(await db.getDrafts()).toEqual([])
     expect(await db.counts()).toEqual({ profiles: 1, looks: 1, corrections: 0, cameras: 0 })
+  })
+
+  it('says to close the other windows when an open version 1 connection blocks the upgrade, and recovers once it closes', async () => {
+    const old = await openDB('rawcinema', 1, {
+      upgrade(database) {
+        database.createObjectStore('profiles', { keyPath: 'uuid' })
+        database.createObjectStore('looks', { keyPath: 'id' })
+        database.createObjectStore('cameras', { keyPath: 'model' })
+      },
+    })
+    await old.put('looks', look('L1'))
+    // `old` stands for another window of the deployed app: it does not close on the version change.
+    await expect(db.getLooks()).rejects.toThrow('Chiudi le altre finestre di rawCinema e riapri')
+    old.close()
+    // The late connection, once the upgrade goes through, is closed again; the next access opens a fresh one.
+    await waitFor(async () => expect(await db.getLooks()).toEqual([look('L1')]))
+    expect(await db.getDrafts()).toEqual([])
+  })
+
+  it('lets a newer version open: its connection closes when another window upgrades', async () => {
+    await db.getLooks() // this window's connection, version 2
+    const newer = await openDB('rawcinema', 3)
+    try {
+      expect(newer.version).toBe(3)
+    } finally {
+      newer.close()
+    }
   })
 
   it('round-trips drafts and replaces one stored under the same key', async () => {

@@ -1,6 +1,6 @@
 import { act, cleanup, render } from '@testing-library/react'
 import { contextStub } from './canvas.testutil'
-import { db } from '../../data/db'
+import { DatabaseBlocked, db } from '../../data/db'
 import { resetDb } from '../../data/db.testutil'
 import { toFile } from '../../data/files.testutil'
 import { NO_LOOK } from '../../data/lookRecipes'
@@ -8,7 +8,7 @@ import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
 import { decodeRaw, type RawImage } from '../../engine/decode/decoder'
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { createRenderer, type Renderer } from '../../engine/gl/renderer'
-import { usePhotoSession, type PhotoSession } from './usePhotoSession'
+import { messageOf, usePhotoSession, type PhotoSession } from './usePhotoSession'
 
 vi.mock('../../engine/decode/decoder', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../engine/decode/decoder')>()),
@@ -123,5 +123,11 @@ describe('usePhotoSession white balance', () => {
     expect(session.whiteBalance).toBeNull()
     expect(session.camera).toBeNull()
     expect(renderer.setCamera.mock.calls).toHaveLength(calls)
+  })
+})
+
+describe('messageOf', () => {
+  it('tells the user to close the other windows when the database upgrade is blocked', () => {
+    expect(messageOf(new DatabaseBlocked())).toBe('Chiudi le altre finestre di rawCinema e riapri')
   })
 })

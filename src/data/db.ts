@@ -30,6 +30,17 @@ interface RawCinemaDB extends DBSchema {
 const DB_NAME = 'rawcinema'
 const SCHEMA_VERSION = 2
 
+/** What a blocked upgrade tells the user: another window still holds the older version open. */
+export const DB_BLOCKED_MESSAGE = 'Chiudi le altre finestre di rawCinema e riapri'
+
+/** The database could not be upgraded because another window of the app keeps an older version open. */
+export class DatabaseBlocked extends Error {
+  override name = 'DatabaseBlocked'
+  constructor() {
+    super(DB_BLOCKED_MESSAGE)
+  }
+}
+
 let dbPromise: Promise<IDBPDatabase<RawCinemaDB>> | null = null
 let persistRequested = false
 
@@ -44,21 +55,58 @@ function requestPersistence(): void {
   }
 }
 
+/**
+ * Opens the database. Another window of the app holding an older version open blocks the upgrade: the open then
+ * fails at once with DatabaseBlocked (instead of waiting with no word), and the connection that arrives once that
+ * window closes is closed again, so the next access opens afresh. This connection closes itself when another window
+ * asks for a newer version, and is forgotten when the browser ends it.
+ */
+function connect(): Promise<IDBPDatabase<RawCinemaDB>> {
+  let blocked = false
+  let connection: IDBPDatabase<RawCinemaDB> | null = null
+  const forget = () => {
+    if (dbPromise === opening) dbPromise = null
+  }
+  const opening: Promise<IDBPDatabase<RawCinemaDB>> = new Promise((resolve, reject) => {
+    openDB<RawCinemaDB>(DB_NAME, SCHEMA_VERSION, {
+      upgrade(database, oldVersion) {
+        // Each step only adds: the stores of earlier versions and their records stay as they are.
+        if (oldVersion < 1) {
+          database.createObjectStore('profiles', { keyPath: 'uuid' })
+          database.createObjectStore('looks', { keyPath: 'id' })
+          database.createObjectStore('cameras', { keyPath: 'model' })
+        }
+        if (oldVersion < 2) {
+          database.createObjectStore('drafts', { keyPath: 'key' })
+        }
+      },
+      blocked() {
+        blocked = true
+        forget()
+        reject(new DatabaseBlocked())
+      },
+      blocking() {
+        forget()
+        connection?.close()
+      },
+      terminated() {
+        forget()
+      },
+    }).then((database) => {
+      if (blocked) {
+        database.close() // too late: the caller was already told
+        return
+      }
+      connection = database
+      resolve(database)
+    }, reject)
+  })
+  return opening
+}
+
 function open(): Promise<IDBPDatabase<RawCinemaDB>> {
   requestPersistence()
-  dbPromise ??= openDB<RawCinemaDB>(DB_NAME, SCHEMA_VERSION, {
-    upgrade(database, oldVersion) {
-      // Each step only adds: the stores of earlier versions and their records stay as they are.
-      if (oldVersion < 1) {
-        database.createObjectStore('profiles', { keyPath: 'uuid' })
-        database.createObjectStore('looks', { keyPath: 'id' })
-        database.createObjectStore('cameras', { keyPath: 'model' })
-      }
-      if (oldVersion < 2) {
-        database.createObjectStore('drafts', { keyPath: 'key' })
-      }
-    },
-  })
+  dbPromise ??= connect()
   return dbPromise
 }
 

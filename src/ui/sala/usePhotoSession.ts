@@ -5,7 +5,7 @@
 import { useRef, useState } from 'react'
 import type { RefObject } from 'react'
 import { flushSync } from 'react-dom'
-import { db } from '../../data/db'
+import { db, DB_BLOCKED_MESSAGE } from '../../data/db'
 import { cameraTransform, whiteBalanceTransform, type CameraTransform } from '../../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../../domain/dcp/parseDcp'
 import type { RenderRecipe } from '../../domain/recipe/layer'
@@ -105,6 +105,7 @@ export function messageOf(e: unknown): string {
   if (name === 'DecodeError') return DECODE_FAILED
   if (name === 'RendererUnavailable') return NO_WEBGL
   if (name === 'ContextLost') return GPU_LOST
+  if (name === 'DatabaseBlocked') return DB_BLOCKED_MESSAGE
   return `Errore: ${e instanceof Error ? e.message : String(e)}`
 }
 
