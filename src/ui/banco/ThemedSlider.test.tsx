@@ -77,6 +77,8 @@ describe('ThemedSlider', () => {
     const { container } = render(<ThemedSlider control={luci} value={30} saved={-5} onChange={onChange} />)
     const row = container.firstElementChild as HTMLElement
     const tap = (x: number, at: number) => {
+      now = at - 50
+      fireEvent.pointerDown(row, { clientX: x, clientY: 10 })
       now = at
       fireEvent.pointerUp(row, { clientX: x, clientY: 10 })
     }
@@ -90,6 +92,35 @@ describe('ThemedSlider', () => {
     expect(onChange).toHaveBeenCalledWith(-5)
     tap(310, 1700) // a third tap starts a new pair
     expect(onChange).toHaveBeenCalledTimes(1)
+    spy.mockRestore()
+  })
+
+  it('does not count the end of a drag as the first tap of a double tap', () => {
+    const onChange = vi.fn()
+    let now = 1000
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now)
+    const { container } = render(<ThemedSlider control={luci} value={30} saved={-5} onChange={onChange} />)
+    const row = container.firstElementChild as HTMLElement
+    const pointer = (type: 'pointerDown' | 'pointerUp', x: number, at: number) => {
+      now = at
+      fireEvent[type](row, { clientX: x, clientY: 10 })
+    }
+    // A slow drag that ends where the next tap lands, then a tap right after it.
+    pointer('pointerDown', 100, 1000)
+    pointer('pointerUp', 200, 1500)
+    pointer('pointerDown', 200, 1600)
+    pointer('pointerUp', 200, 1650)
+    expect(onChange).not.toHaveBeenCalled()
+    // A short, quick drag is not a tap either.
+    pointer('pointerDown', 150, 2000)
+    pointer('pointerUp', 200, 2050)
+    pointer('pointerDown', 200, 2100)
+    pointer('pointerUp', 200, 2150)
+    expect(onChange).not.toHaveBeenCalled()
+    // A second tap after a real one still counts.
+    pointer('pointerDown', 200, 2200)
+    pointer('pointerUp', 200, 2250)
+    expect(onChange).toHaveBeenCalledWith(-5)
     spy.mockRestore()
   })
 
