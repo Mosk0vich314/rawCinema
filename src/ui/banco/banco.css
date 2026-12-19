@@ -528,3 +528,10 @@
 .banco-save-confirm button {
   flex: 1 1 0;
 }
+
+/* The sala gives its children flex: none; the banco takes the height left under the photo, so its panel scrolls
+   and its bottom bar stays at the bottom of the screen. */
+.sala > .banco {
+  flex: 1 1 auto;
+  min-height: 0;
+}
