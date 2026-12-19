@@ -218,7 +218,8 @@ A group is a reel when one of its looks carries a year or was created in the app
 record (`importedOriginal`, when it has one), so a year typed onto a stock through the banco's "Aggiorna" leaves its
 family on the shelf.
 
-Status (2026-12-19): built on branch `scaffale`, not merged, not pushed and not seen on the phone. The working ledger
+Status (2026-12-19): built on branch `scaffale`, merged into `main` and deployed on the user's request; not yet seen
+on the phone. The working ledger
 is the git-ignored `.superpowers/sdd/2026-12-19-scaffale/progress.md`.
 
 ## Open items
