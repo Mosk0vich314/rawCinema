@@ -35,11 +35,16 @@ export const OWN_GROUP = 'I miei look'
 type Card = Pick<Look, 'title' | 'year' | 'cinematographer' | 'director' | 'description'>
 
 const YEAR_TITLE = /^(\d{4}) · (.+)$/s
-// "Fotografia: A · Regia: B · Profilo base: C. free text"; the base-profile name ends at a period followed by
-// whitespace or at the end of the string (names may contain dots such as "v2.1"), and the free text is optional.
-const CREDITS = /^Fotografia:\s*(.*?)\s*·\s*Regia:\s*(.*?)\s*·\s*Profilo base:\s*.*?(?:\.(?:\s+(.*))?)?$/s
+// "Fotografia: A · Regia: B · Profilo base: C. free text", the third label also "Emulsione:"; the name after it ends
+// at a period followed by whitespace or at the end of the string (names may contain dots such as "v2.1"), and the free
+// text is optional.
+const CREDITS = /^Fotografia:\s*(.*?)\s*·\s*Regia:\s*(.*?)\s*·\s*(?:Profilo base|Emulsione):\s*.*?(?:\.(?:\s+(.*))?)?$/s
 
-/** Reads the card text the presets carry in their name and description. */
+/**
+ * Reads the card text the presets carry in their name and description. Looks already stored keep the card read when
+ * they were imported (a credits line with "Emulsione:" stayed whole in the description) until the presets are
+ * imported again.
+ */
 export function parseCard(name: string, description: string): Card {
   const nameMatch = YEAR_TITLE.exec(name)
   const year = nameMatch ? Number(nameMatch[1]) : null

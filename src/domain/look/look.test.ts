@@ -73,6 +73,29 @@ describe('parseCard', () => {
   })
 })
 
+describe('parseCard with "Emulsione:"', () => {
+  it('reads the credits when the third label is "Emulsione:"', () => {
+    expect(parseCard('1990 · T', 'Fotografia: Nome Uno · Regia: Nome Due · Emulsione: Pellicola Finta 200. Testo libero.')).toEqual({
+      title: 'T',
+      year: 1990,
+      cinematographer: 'Nome Uno',
+      director: 'Nome Due',
+      description: 'Testo libero.',
+    })
+  })
+
+  it('ends the emulsion name as it ends the base-profile name', () => {
+    expect(parseCard('1990 · T', 'Fotografia: A · Regia: B · Emulsione: Finta v2.1').description).toBe('')
+    expect(parseCard('1990 · T', 'Fotografia: A · Regia: B · Emulsione: Finta v2.1. Testo libero.').description).toBe('Testo libero.')
+    expect(parseCard('1990 · T', 'Fotografia: A · Regia: B · Emulsione: Finta.').description).toBe('')
+  })
+
+  it('keeps the whole text as the description for another third label', () => {
+    const text = 'Fotografia: A · Regia: B · Altro: Finta. Testo libero.'
+    expect(parseCard('1990 · T', text)).toMatchObject({ cinematographer: '', director: '', description: text })
+  })
+})
+
 describe('lookFromPreset', () => {
   const file: CrsFile = {
     presetType: 'Normal',
