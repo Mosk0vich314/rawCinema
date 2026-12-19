@@ -559,3 +559,15 @@ Two findings from the check, both about the screen and not the rendering:
   film profile and are meant to be added on top of a look. They are now stored but left out of the look menu, and the
   menu is grouped by preset group with the user's dated looks first. Applying corrections on top of a look is not
   built; it belongs to the stage that designs the editor.
+
+## White balance in the banco (2026-12-19)
+
+The banco's temperature and tint sliders are built after the DNG specification's method (`whiteBalanceTransform` in
+`src/domain/dcp/cameraTransform.ts`): the camera neutral of the chosen temperature and tint gives the colour
+transform, and because the decode has already applied the as-shot balance, the gains between the two balances are
+folded into the camera matrix. They are divided by the smallest gain, whose log2 goes into the baseline exposure offset,
+so that mid-tones keep their exposure. A pixel the sensor clipped stays neutral but comes out slightly below white.
+Nothing here has been measured against Lightroom: no export of the same photo at another temperature or tint exists
+yet, the scale of the tint units is Adobe's as read from the DNG SDK and not checked against Lightroom's slider, and the
+temperature range (2000 to 50000 K) and tint range (-150 to 150) are Lightroom's. A comparison needs Lightroom exports
+of one photo at two or three temperatures and tints with everything else at default.

@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Commands and layout (stages 1 and 2)
+## Commands and layout (stages 1 to 3)
 
 The web app lives at the repository root. The repository was created on 2026-12-14 to carry `HANDOFF.md`, the record
 of the brainstorming; that session is closed and `HANDOFF.md` is now only a pointer to the spec, the plan and the notes.
@@ -17,10 +17,11 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   `tests/e2e/smoke.mjs`: the production build in headless Chromium on a phone-sized viewport, offline through the
   service worker, and (when `tools/local.json` exists) a real import, a photo opened in the sala, the strip stopped on
   the first look until its frame is rendered, a screenshot of the sala (`sala.png`, in the screenshot folder outside
-  the repository) and the export and a change of reel from far along the strip; then `tests/e2e/update.mjs`:
-  two builds whose decoder worker differs, served one after the other, check that the open app still opens photos
-  after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting version only when no
-  photo is open and nothing runs). Neither `test:gpu` nor `e2e`
+  the repository), the export, the banco (Esposizione moved, the photo changed, the edit saved as a new look, found on
+  the strip and deleted again, leaving no look or draft behind) and a change of reel from far along the strip; then
+  `tests/e2e/update.mjs`: two builds whose decoder worker differs, served one after the other, check that the open
+  app still opens photos after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting
+  version only when no photo is open and nothing runs). Neither `test:gpu` nor `e2e`
   runs in CI; Vitest does not collect `tests/**` (see its `exclude` in `vite.config.ts`).
 - `.github/workflows/deploy.yml`: on pushes to `main` it runs `npm ci`, `npm test`, `npm run typecheck`,
   `npm run build` and deploys `dist/` to GitHub Pages. Pages was switched from "branch" to
@@ -33,11 +34,24 @@ of the brainstorming; that session is closed and `HANDOFF.md` is now only a poin
   around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context),
   `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
   sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
-  press for the original), `FilmStrip`, `LookCard`, `ReelSheet` and `Readout`), `src/domain/look/reels.ts` (looks
-  grouped into reels), `src/harness` (entry of the GPU test page). `tests/gpu` and `tests/e2e` hold the browser
-  tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
+  press for the original), `FilmStrip`, `LookCard`, `ReelSheet` and `Readout`; the banco, stage 3, is described
+  below), `src/domain/look/reels.ts` (looks grouped into reels), `src/harness` (entry of the GPU test page).
+  `tests/gpu` and `tests/e2e` hold the browser tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
+- The banco di sviluppo (stage 3): `src/domain/banco` (`controls.ts` the catalogue of the sliders with range, neutral
+  value and track kind; `draft.ts` the working copy of a look and its conversion back to a look), `src/ui/banco`
+  (`Banco` the screen with its section tabs; `ThemedSlider` and `tracks` the sliders themed to their parameter;
+  `SliderList`, `BandsPanel`, `GradePanel`, `CurvePanel`, `RadioRow` and `FilmPanel` the sections; `SaveSheet`;
+  `banco.css`), and in `src/ui/sala` `useDrafts.ts` (drafts in memory, written to IndexedDB shortly after each
+  change), `useEditedLook.ts` (the recipe of a draft, built at most once per animation frame) and `useBanco.ts`
+  (the banco's history entry, save sheet and film profile list). The strip is hidden while the banco is open.
 - The sala remembers the last reel shown by name in `localStorage['rawcinema.reel']`; everything else stays in
-  IndexedDB.
+  IndexedDB, whose schema is at version 2: the `drafts` store (keyed by look id, or `originale` for the frame with no
+  look) holds the banco's working copies, so that a page Android discards comes back with them.
+- White balance (`src/domain/dcp/cameraTransform.ts`) follows the DNG method: the camera neutral of the chosen
+  temperature and tint gives the transform; the gains from the as-shot balance (the decode already applied it) divided
+  by the smallest gain go into the camera matrix, and log2 of the smallest gain into the baseline exposure offset. A
+  pixel the sensor clipped stays neutral but comes out slightly below white. It belongs to the open photo, is not
+  stored in a look and needs a camera profile. It is not measured against Lightroom (`docs/notes/2026-12-fidelity.md`).
 - Vite `base` is `/rawCinema/`; `libraw-wasm` is excluded from `optimizeDeps` and workers use ES module format.
 - Real files are read only through the git-ignored `tools/local.json` (shape in `tools/local.example.json`: `rniDir`,
   `presetsDir`, `dcpPath`, `samplesDir`; the locations are listed above). Tests that need them skip themselves when it
@@ -161,6 +175,18 @@ Berserker314. It awaits the phone trial (plan Task 11): the user reads the strip
 provisional until that readout; a title-only mode for very large reels is decided then. The working ledger is the
 git-ignored `.superpowers/sdd/2026-12-18-stage2-sala/progress.md`.
 
+## Stage 3 (2026-12-19)
+
+The banco di sviluppo is a mode of the sala screen: the photo stays on the same canvas and photo session, the strip is
+replaced by seven sections (Pellicola, Luce, Colore, Bande, Curve, Viraggio, Effetti) with every slider themed to its
+parameter, and the edit is a draft of the look on the photo that is saved as a new look or over an own look. Design:
+`docs/superpowers/specs/2026-12-19-stage3-banco-design.md`. Plan: `docs/superpowers/plans/2026-12-19-stage3-banco.md`.
+
+Status (2026-12-19): stage 3 (plan Tasks 1 to 12) is built on branch `stage3-banco`, pushed as a work-in-progress
+branch but not merged and not deployed. It awaits the review of the whole branch and then the phone trial (plan Task
+13); nobody has looked at the banco on the phone. The working ledger is the git-ignored
+`.superpowers/sdd/2026-12-19-stage3-banco/progress.md`.
+
 ## Open items
 
 - Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports and the calibration
@@ -176,7 +202,9 @@ git-ignored `.superpowers/sdd/2026-12-18-stage2-sala/progress.md`.
   from test fixtures and the plan; local branches `backup/pre-rewrite-main` and `backup/pre-rewrite-stage1` keep the
   old history and must never be pushed. Still public, pending the user's decision: one sample photo's white-balance
   multipliers and "As Shot" values (plan, `cameraTransform.test.ts`) and photo file names in the fidelity notes.
-- No white-balance control exists yet, although the design lists temperature and tint (a later stage).
+- White balance (temperature and tint, in the banco's Luce section) is built but unmeasured: the DNG method has not
+  been compared with Lightroom, and it is untested on the phone (`docs/notes/2026-12-fidelity.md`). Whether the
+  chosen balance should be remembered per photo is not decided; it resets when another photo is opened.
 - One camera profile per camera model is stored: importing a second `.dcp` for the same model replaces the first.
 
 ## Related repositories (siblings of this one)
