@@ -290,7 +290,8 @@ so lifted shadows show steps sooner; there is no white balance for these photos 
 neutral); none of it is measured against Lightroom; peak memory on the phone is unmeasured (a 50 megapixel photo is
 about 300 MB as 16-bit pixels beside the browser's bitmap).
 
-Status (2026-12-20): built on branch `foto-sviluppate`, not merged, not pushed, not seen on the phone.
+Status (2026-12-20): built on branch `foto-sviluppate`, merged into `main` and deployed on the user's request; not seen
+on the phone.
 
 ## Open items
 
