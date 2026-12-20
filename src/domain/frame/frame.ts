@@ -52,9 +52,11 @@ export interface FrameLayout {
   source: Crop
   /** The file. */
   canvas: { width: number; height: number }
-  /** Where the source lands in the file. */
+  /** Where the source lands in the file; at scale 1 it has the source's size. */
   picture: Rect
   caption: { centreX: number; centreY: number; textHeight: number; maxWidth: number } | null
+  /** The file's size over its size at full resolution: 1, or below 1 for a reduced size. */
+  scale: number
 }
 
 const RATIOS: Record<FrameFormat, number | null> = {
@@ -66,6 +68,11 @@ const RATIOS: Record<FrameFormat, number | null> = {
   '1:1': 1,
 }
 
+/**
+ * A format whose ratio is within this share of the framing's counts as the framing's own: no cut, no bars. A phone's
+ * 4000x2252 "16:9" photo would otherwise lose one row, or get one-pixel bars.
+ */
+const SAME_RATIO = 0.005
 /** A lower bar thinner than this share of the file's height cannot hold the caption: a band is added instead. */
 const MIN_BAR = 0.04
 /** The added band, as a share of the picture's height, and its smallest height in pixels. */
@@ -82,10 +89,14 @@ function clampOffset(offset: number): number {
   return Number.isNaN(offset) ? 0 : Math.min(1, Math.max(-1, offset))
 }
 
-/** The largest rectangle of the ratio inside the framing, in whole pixels, placed along the cut axis by the offset. */
+/**
+ * The largest rectangle of the ratio inside the framing, in whole pixels, placed along the cut axis by the offset; the
+ * framing itself when the ratio is the framing's within SAME_RATIO.
+ */
 function sourceOf(framing: Crop, ratio: number | null, offset: number): Crop {
   if (ratio === null) return { ...framing }
   const { left, top, width, height } = framing
+  if (Math.abs(width / height / ratio - 1) <= SAME_RATIO) return { ...framing }
   const at = (offset + 1) / 2
   if (width / height > ratio) {
     const w = Math.min(width, Math.max(1, Math.round(height * ratio)))
@@ -93,6 +104,15 @@ function sourceOf(framing: Crop, ratio: number | null, offset: number): Crop {
   }
   const h = Math.min(height, Math.max(1, Math.round(width / ratio)))
   return { left, top: top + Math.round((height - h) * at), width, height: h }
+}
+
+/**
+ * Where a picture length long starts in a space total long, centred, on an even pixel: the JPEG encoder keeps colour
+ * at half resolution, and a picture starting on an odd row (or column) would share its colour sample with the bar's
+ * last row, tinting it. The two bars then differ by at most 2 pixels.
+ */
+function centredEven(total: number, length: number): number {
+  return Math.max(0, Math.min(total - length, 2 * Math.round((total - length) / 4)))
 }
 
 export function layoutFrame(
@@ -103,24 +123,15 @@ export function layoutFrame(
   const framing: Crop = choice.fullSensor ? { left: 0, top: 0, width: image.width, height: image.height } : image.crop
   const source = sourceOf(framing, RATIOS[choice.format], clampOffset(choice.offset))
 
-  // The unscaled file and the picture in it.
-  let canvasW = source.width
-  let canvasH = source.height
-  let pic: Rect = { x: 0, y: 0, width: source.width, height: source.height }
-  if (choice.bars) {
-    canvasW = framing.width
-    canvasH = framing.height
-    if (framing.width - source.width <= 1 && framing.height - source.height <= 1) {
-      // The format's ratio is the framing's within a pixel: no bars, the picture takes the whole file.
-      pic = { x: 0, y: 0, width: canvasW, height: canvasH }
-    } else {
-      pic = {
-        x: Math.floor((canvasW - source.width) / 2),
-        y: Math.floor((canvasH - source.height) / 2),
-        width: source.width,
-        height: source.height,
-      }
-    }
+  // The unscaled file and the picture in it; with bars the picture is centred along the padded axis.
+  const canvasW = choice.bars ? framing.width : source.width
+  const frameH = choice.bars ? framing.height : source.height
+  let canvasH = frameH
+  const pic: Rect = {
+    x: centredEven(canvasW, source.width),
+    y: centredEven(frameH, source.height),
+    width: source.width,
+    height: source.height,
   }
 
   // The caption sits in the bar below the picture when it is thick enough, otherwise in a band added below everything.
@@ -147,26 +158,53 @@ export function layoutFrame(
 
   const scale = choice.size === 'full' ? 1 : Math.min(1, choice.size / Math.max(canvasW, canvasH))
   if (scale === 1) {
-    return { source, canvas: { width: canvasW, height: canvasH }, picture: pic, caption }
+    return { source, canvas: { width: canvasW, height: canvasH }, picture: pic, caption, scale }
   }
+  // Reduced: the file and the space above the band are rounded, and the picture, rounded to its own scaled size, is
+  // centred again in that space.
   const width = Math.max(1, Math.round(canvasW * scale))
   const height = Math.max(1, Math.round(canvasH * scale))
-  const edges = (from: number, length: number, limit: number): [number, number] => {
-    const a = Math.min(limit - 1, Math.round(from * scale))
-    const b = Math.min(limit, Math.max(a + 1, Math.round((from + length) * scale)))
-    return [a, b - a]
-  }
-  const [x, w] = edges(pic.x, pic.width, width)
-  const [y, h] = edges(pic.y, pic.height, height)
+  const frameHeight = Math.min(height, Math.max(1, Math.round(frameH * scale)))
+  const sized = (length: number, full: number, limit: number) =>
+    length === full ? limit : Math.min(limit, Math.max(1, Math.round(length * scale)))
+  const w = sized(pic.width, canvasW, width)
+  const h = sized(pic.height, frameH, frameHeight)
   return {
     source,
     canvas: { width, height },
-    picture: { x, y, width: w, height: h },
+    picture: { x: centredEven(width, w), y: centredEven(frameHeight, h), width: w, height: h },
     caption: caption && {
       centreX: caption.centreX * scale,
       centreY: caption.centreY * scale,
       textHeight: caption.textHeight * scale,
       maxWidth: caption.maxWidth * scale,
+    },
+    scale,
+  }
+}
+
+/**
+ * For a reduced file (scale below 1): the size of the whole image area-averaged to the layout's scale, and where the
+ * source lies in that reduced image. The area has exactly the picture's size in whole pixels, placed at the source's
+ * position rounded and kept inside the reduced image, so that it renders at scale 1, pixel for pixel, into the picture.
+ */
+export function reducedImageOf(
+  image: { width: number; height: number },
+  layout: Pick<FrameLayout, 'source' | 'picture' | 'scale'>,
+): { width: number; height: number; crop: Crop } {
+  const { source, picture, scale } = layout
+  const width = Math.max(picture.width, Math.round(image.width * scale))
+  const height = Math.max(picture.height, Math.round(image.height * scale))
+  const place = (from: number, full: number, reduced: number, length: number) =>
+    Math.min(reduced - length, Math.max(0, Math.round((from * reduced) / full)))
+  return {
+    width,
+    height,
+    crop: {
+      left: place(source.left, image.width, width, picture.width),
+      top: place(source.top, image.height, height, picture.height),
+      width: picture.width,
+      height: picture.height,
     },
   }
 }
