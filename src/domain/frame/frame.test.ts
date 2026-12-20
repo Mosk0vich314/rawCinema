@@ -106,12 +106,10 @@ describe('bars', () => {
   })
 
   it('has no bars when the format has the framing ratio', () => {
-    const layout = layoutFrame(IMAGE, choice({ format: '16:9', bars: true }), false)
     const same = { width: 1600, height: 900, crop: { left: 0, top: 0, width: 1600, height: 900 } }
     const flat = layoutFrame(same, choice({ format: '16:9', bars: true }), false)
     expect(flat.picture).toEqual({ x: 0, y: 0, width: 1600, height: 900 })
     expect(flat.canvas).toEqual({ width: 1600, height: 900 })
-    expect(layout.picture.width).toBe(5504)
   })
 
   it('pads the sides for 4:5 on a landscape framing', () => {
@@ -137,13 +135,36 @@ describe('the caption', () => {
     expect(without.canvas).toEqual({ width: 5504, height: 4128 })
   })
 
-  it('adds a band when the bar below is too thin, and when a side bar is the only one', () => {
-    // 2.39:1 on a 2.4:1 framing leaves bars of a few pixels.
-    const thin = { width: 2400, height: 1000, crop: { left: 0, top: 0, width: 2400, height: 1000 } }
-    const t = layoutFrame(thin, choice({ format: '2.39:1', bars: true, caption: true }), true)
-    expect(t.canvas.height).toBeGreaterThan(1000)
+  it('adds a band when the bar below is too thin', () => {
+    // 1.85:1 on an 1800x1000 framing: a picture 973 high, bars of 13 and 14 pixels, below 4 % of the height (40).
+    const thin = { width: 1800, height: 1000, crop: { left: 0, top: 0, width: 1800, height: 1000 } }
+    const layout = layoutFrame(thin, choice({ format: '1.85:1', bars: true, caption: true }), true)
+    expect(layout.picture).toEqual({ x: 0, y: 13, width: 1800, height: 973 })
+    expect(1000 - 13 - 973).toBe(14)
+    const band = Math.round(0.07 * 973)
+    expect(band).toBe(68)
+    expect(layout.canvas).toEqual({ width: 1800, height: 1000 + band })
+    expect(layout.caption!.centreY).toBeCloseTo(1000 + band / 2, 5)
+    expect(layout.caption!.textHeight).toBe(Math.round(0.022 * 1800))
+  })
+
+  it('adds a band when a side bar is the only one', () => {
     const side = layoutFrame(IMAGE, choice({ format: '4:5', bars: true, caption: true }), true)
     expect(side.canvas.height).toBe(4128 + 289)
+  })
+
+  it('keeps the text within 60 % of a lower bar just above 4 % of the height of a large file', () => {
+    // 16:9 on a 6000x3700 framing: a picture 3375 high, a lower bar of 163 pixels (4.4 % of the height). The text
+    // would be round(0.022 * 6000) = 132 pixels high; 60 % of the bar is 97.8.
+    const wide = { width: 6000, height: 3700, crop: { left: 0, top: 0, width: 6000, height: 3700 } }
+    const layout = layoutFrame(wide, choice({ format: '16:9', bars: true, caption: true }), true)
+    expect(layout.picture).toEqual({ x: 0, y: 162, width: 6000, height: 3375 })
+    expect(layout.canvas).toEqual({ width: 6000, height: 3700 })
+    const bar = 3700 - 162 - 3375
+    expect(bar).toBeGreaterThanOrEqual(0.04 * 3700)
+    expect(layout.caption!.textHeight).toBeCloseTo(0.6 * bar, 5)
+    expect(layout.caption!.textHeight).toBeLessThan(Math.round(0.022 * 6000))
+    expect(layout.caption!.centreY).toBeCloseTo(162 + 3375 + bar / 2, 5)
   })
 
   it('makes the text at least 12 pixels high, in a band of at least 24 pixels', () => {
@@ -224,6 +245,12 @@ describe('captionText and frameSuffix', () => {
     expect(captionText('La notte chiara', null)).toBe('LA NOTTE CHIARA')
     expect(captionText(null, 1962)).toBeNull()
     expect(captionText('', 1962)).toBeNull()
+  })
+
+  it('gives the title alone when the year is not a finite number', () => {
+    expect(captionText('La notte chiara', NaN)).toBe('LA NOTTE CHIARA')
+    expect(captionText('La notte chiara', Infinity)).toBe('LA NOTTE CHIARA')
+    expect(captionText('La notte chiara', -Infinity)).toBe('LA NOTTE CHIARA')
   })
 
   it('gives the file name suffix of each format', () => {

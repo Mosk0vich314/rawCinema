@@ -1,5 +1,7 @@
 // Pure helpers of the full-resolution export: the tiles it renders one by one, and the name of the exported file.
 
+import { frameSuffix, type FrameFormat } from '../../domain/frame/frame'
+
 export interface Tile {
   x: number
   y: number
@@ -24,9 +26,12 @@ export function planTiles(width: number, height: number, tile: number): Tile[] {
 /** Characters Windows, Android and macOS refuse in a file name. */
 const FORBIDDEN = /[\\/:*?"<>|]/g
 
-/** "DSC01985-Titolo.jpg" from the photo's file name and the look's title; "DSC01985.jpg" without a look. */
-export function exportFileName(original: string, lookTitle: string | null): string {
+/**
+ * "DSC01985-Titolo.jpg" from the photo's file name and the look's title; "DSC01985.jpg" without a look. A format other
+ * than the original adds its suffix before the extension: "DSC01985-Titolo 2.39.jpg".
+ */
+export function exportFileName(original: string, lookTitle: string | null, format: FrameFormat = 'original'): string {
   const stem = original.replace(/\.[^.\\/]*$/, '')
   const parts = [stem, lookTitle].filter((p): p is string => p !== null).map((p) => p.replace(FORBIDDEN, '').trim())
-  return `${parts.filter((p) => p !== '').join('-') || 'foto'}.jpg`
+  return `${parts.filter((p) => p !== '').join('-') || 'foto'}${frameSuffix(format)}.jpg`
 }

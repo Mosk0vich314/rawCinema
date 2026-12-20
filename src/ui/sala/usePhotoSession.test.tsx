@@ -4,6 +4,7 @@ import { DatabaseBlocked, db } from '../../data/db'
 import { resetDb } from '../../data/db.testutil'
 import { toFile } from '../../data/files.testutil'
 import { NO_LOOK } from '../../data/lookRecipes'
+import { NEUTRAL_FRAME, type FrameChoice } from '../../domain/frame/frame'
 import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
 import { DecodeError } from '../../engine/decode/decoder'
 import { decodePhoto, type DecodedPhoto } from '../../engine/decode/decodePhoto'
@@ -250,6 +251,26 @@ describe('usePhotoSession developed photos', () => {
     await act(async () => session.exportJpeg(NO_LOOK.recipe, null))
     expect(vi.mocked(exportJpeg).mock.calls[0][3]).toMatchObject({ source: 'raw' })
     expect(vi.mocked(decodePhoto).mock.calls[1][1]).toEqual({ half: true, source: 'raw' })
+  })
+
+  it('passes a shape to the export and its format to the file name', async () => {
+    await openPhoto('DSC1.ARW')
+    const frame: FrameChoice = { ...NEUTRAL_FRAME, format: '2.39:1', bars: true, caption: true }
+    await act(async () => session.exportJpeg(NO_LOOK.recipe, 'Look', undefined, { frame, caption: 'LOOK · 1962' }))
+    expect(vi.mocked(exportJpeg).mock.calls[0][3]).toEqual({
+      onProgress: expect.any(Function),
+      source: 'raw',
+      frame,
+      caption: 'LOOK · 1962',
+    })
+    expect(session.exported).toBe('DSC1-Look 2.39.jpg')
+  })
+
+  it('exports without a shape as before', async () => {
+    await openPhoto('DSC1.ARW')
+    await act(async () => session.exportJpeg(NO_LOOK.recipe, 'Look'))
+    expect(vi.mocked(exportJpeg).mock.calls[0][3]).toEqual({ onProgress: expect.any(Function), source: 'raw' })
+    expect(session.exported).toBe('DSC1-Look.jpg')
   })
 })
 

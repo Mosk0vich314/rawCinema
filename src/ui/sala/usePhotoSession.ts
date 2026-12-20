@@ -8,6 +8,7 @@ import { flushSync } from 'react-dom'
 import { db, DB_BLOCKED_MESSAGE } from '../../data/db'
 import { cameraTransform, whiteBalanceTransform, type CameraTransform } from '../../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../../domain/dcp/parseDcp'
+import type { FrameChoice } from '../../domain/frame/frame'
 import { developedCamera } from '../../domain/photo/developed'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import type { RawImage } from '../../engine/decode/decoder'
@@ -23,6 +24,12 @@ const PREVIEW_NOTE =
   "Questo DNG non si può ancora decodificare: uso l'anteprima JPEG che contiene. I look sono pensati per i RAW, qui la resa è indicativa."
 const NO_WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
+
+/** The cinema shape of an export and the caption's text, already composed. */
+export interface ExportShape {
+  frame: FrameChoice
+  caption: string | null
+}
 
 /** A white balance as Lightroom's two sliders give it: kelvin and tint units. */
 export interface WhiteBalance {
@@ -78,11 +85,15 @@ export interface PhotoSession {
   setWhiteBalance(wb: WhiteBalance | null): void
   /** Draws the framing with this recipe at the canvas's width; no-op without a photo. */
   draw(recipe: RenderRecipe): void
-  /** beforeDecode runs after the preview is destroyed and before the full-size decode; afterRestore once the preview is back. */
+  /**
+   * beforeDecode runs after the preview is destroyed and before the full-size decode; afterRestore once the preview is
+   * back. shape: the cinema shape of the file and its caption text (the camera's framing without it).
+   */
   exportJpeg(
     recipe: RenderRecipe,
     lookTitle: string | null,
     hooks?: { beforeDecode?: () => void; afterRestore?: () => void },
+    shape?: ExportShape,
   ): Promise<void>
   shareAgain(): Promise<void>
   /** Called when the preview's WebGL context comes back; the caller redraws its own current recipe. */
@@ -271,6 +282,7 @@ export function usePhotoSession(): PhotoSession {
     recipe: RenderRecipe,
     lookTitle: string | null,
     hooks?: { beforeDecode?: () => void; afterRestore?: () => void },
+    shape?: ExportShape,
   ): Promise<void> {
     if (!photo) return
     setBusy('export')
@@ -293,8 +305,9 @@ export function usePhotoSession(): PhotoSession {
       const blob = await exportJpeg(photo.bytes, recipe, chosenRef.current?.camera ?? photo.camera, {
         onProgress: setProgress,
         source: photo.source,
+        ...(shape && { frame: shape.frame, caption: shape.caption }),
       })
-      const file = new File([blob], exportFileName(photo.name, lookTitle), { type: 'image/jpeg' })
+      const file = new File([blob], exportFileName(photo.name, lookTitle, shape?.frame.format), { type: 'image/jpeg' })
       setExported(file.name)
       await deliver(file)
     } catch (e) {

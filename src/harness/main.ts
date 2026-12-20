@@ -18,6 +18,7 @@ import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
 import { decodePhoto, type PhotoSource } from '../engine/decode/decodePhoto'
 import { developedCamera, type DevelopedSpace } from '../domain/photo/developed'
+import type { FrameChoice } from '../domain/frame/frame'
 import { DISPLAY_P3_TO_PCS } from '../engine/gl/colorSpace'
 import { baseCurve } from '../engine/baseCurve'
 import { areaResample, frameSize, reduceFraming } from '../engine/thumb/reduce'
@@ -303,6 +304,47 @@ function triples(rgba: Uint8Array): number[][] {
 }
 
 let patchRenderer: Renderer | null = null
+
+/** The synthetic JPEGs of exportShaped by size, so that every export of one size reads the same bytes. */
+const gradientJpegs = new Map<string, Promise<ArrayBuffer>>()
+
+/**
+ * A width x height JPEG (quality 1) for the shaped exports: a smooth gradient along both axes (red grows across, green
+ * down, blue stays) with three flat coloured blocks, clear of the image's middle column and of its edges.
+ */
+function gradientJpeg(width: number, height: number): Promise<ArrayBuffer> {
+  const key = `${width}x${height}`
+  let bytes = gradientJpegs.get(key)
+  if (!bytes) {
+    bytes = (async () => {
+      const blocks = [
+        { x: 0.15, y: 0.3, w: 0.08, h: 0.25, colour: [200, 60, 50] },
+        { x: 0.3, y: 0.55, w: 0.08, h: 0.2, colour: [50, 170, 80] },
+        { x: 0.66, y: 0.35, w: 0.1, h: 0.3, colour: [60, 80, 200] },
+      ].map((b) => ({ ...b, x: b.x * width, y: b.y * height, w: b.w * width, h: b.h * height }))
+      const rgba = new Uint8ClampedArray(width * height * 4)
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width; x++) {
+          const i = (y * width + x) * 4
+          const block = blocks.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
+          const [r, g, b] = block?.colour ?? [60 + (140 * x) / (width - 1), 60 + (140 * y) / (height - 1), 110]
+          rgba[i] = r
+          rgba[i + 1] = g
+          rgba[i + 2] = b
+          rgba[i + 3] = 255
+        }
+      }
+      const canvas = new OffscreenCanvas(width, height)
+      const context = canvas.getContext('2d')
+      if (!context) throw new Error('no 2D canvas')
+      context.putImageData(new ImageData(rgba, width, height), 0, 0)
+      return (await canvas.convertToBlob({ type: 'image/jpeg', quality: 1 })).arrayBuffer()
+    })()
+    gradientJpegs.set(key, bytes)
+    bytes.catch(() => gradientJpegs.delete(key))
+  }
+  return bytes
+}
 
 async function toPngBase64(rgba: Uint8Array, width: number, height: number): Promise<string> {
   const canvas = new OffscreenCanvas(width, height)
@@ -786,6 +828,33 @@ const harness = {
     } finally {
       proto.readPixels = original
     }
+  },
+
+  /**
+   * Exports a synthetic width x height JPEG (see gradientJpeg; its framing is the whole picture) through exportJpeg
+   * with the frame and caption given (no frame: the call the app made before frames) and the recipe (no look by
+   * default), and returns the exported JPEG decoded, as a PNG (base64).
+   */
+  async exportShaped(spec: {
+    width: number
+    height: number
+    frame?: FrameChoice
+    caption?: string | null
+    recipe?: RecipeSpec
+  }): Promise<{ width: number; height: number; png: string }> {
+    const bytes = await gradientJpeg(spec.width, spec.height)
+    const recipe = spec.recipe ? recipeOf(spec.recipe) : buildRecipe(null, null).recipe
+    // The camera of a developed picture is built for the colour space the browser decodes it to.
+    const { space } = await decodePhoto(bytes, { half: true, source: 'developed' })
+    const camera = developedCamera(space ?? 'srgb')
+    const options = {
+      source: 'developed' as const,
+      ...(spec.frame && { frame: spec.frame }),
+      ...(spec.caption !== undefined && { caption: spec.caption }),
+    }
+    const exported = await readImageBlob(await exportJpeg(bytes, recipe, camera, options))
+    const png = await toPngBase64(new Uint8Array(exported.rgba.buffer as ArrayBuffer), exported.width, exported.height)
+    return { width: exported.width, height: exported.height, png }
   },
 
   /**

@@ -42,4 +42,12 @@ describe('exportFileName', () => {
   it('keeps a name without extension whole', () => {
     expect(exportFileName('foto', 'Roma')).toBe('foto-Roma.jpg')
   })
+
+  it("puts the format's suffix before the extension, and nothing for the original format", () => {
+    expect(exportFileName('DSC1.ARW', 'Look', '2.39:1')).toBe('DSC1-Look 2.39.jpg')
+    expect(exportFileName('DSC1.ARW', 'Look', '16:9')).toBe('DSC1-Look 16x9.jpg')
+    expect(exportFileName('DSC1.ARW', null, '4:5')).toBe('DSC1 4x5.jpg')
+    expect(exportFileName('DSC1.ARW', 'Look', 'original')).toBe('DSC1-Look.jpg')
+    expect(exportFileName('DSC1.ARW', 'Look')).toBe('DSC1-Look.jpg')
+  })
 })

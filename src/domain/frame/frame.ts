@@ -171,11 +171,14 @@ export function layoutFrame(
   }
 }
 
-/** "TITLE · YEAR" upper-cased; the title alone without a year; null without a title. */
+/**
+ * "TITLE · YEAR" upper-cased; the title alone without a year (or with one that is not a finite number); null without a
+ * title.
+ */
 export function captionText(title: string | null, year: number | null): string | null {
   const text = title?.trim().toUpperCase()
   if (!text) return null
-  return year === null ? text : `${text} · ${year}`
+  return year === null || !Number.isFinite(year) ? text : `${text} · ${year}`
 }
 
 /** '' for 'original', otherwise ' 16x9', ' 1.85', ' 2.39', ' 4x5', ' 1x1': the suffix of the export's file name. */
