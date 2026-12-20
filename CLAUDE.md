@@ -338,7 +338,8 @@ The user asked on 2026-12-20 to go on without questions: apart from the choice o
 design is Claude's call and none is approved yet (formats 4:5 and 1:1, what "bars" means, the caption's text and place,
 the sizes, the moviola's look). The caption on the stage keeps its true share of the file, about 9 px on a phone.
 
-Status (2026-12-20): engine and screen built on branch `fotogramma`, not merged, not pushed, not seen on the phone.
+Status (2026-12-21): engine and screen built on branch `fotogramma`, merged into `main` and deployed on the user's
+request; not seen on the phone.
 The working ledgers are the git-ignored `.superpowers/sdd/2026-12-20-fotogramma-engine/` and
 `.superpowers/sdd/2026-12-20-fotogramma-schermo/`.
 
