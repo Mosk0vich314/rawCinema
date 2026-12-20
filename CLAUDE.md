@@ -40,8 +40,8 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   recipe after the first), `src/engine` (rendering; `decode` LibRaw,
   `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
   lives in `src/engine/tuning.ts`; `thumb` the strip frames: area-averaged reduced copy of the photo, frame order
-  around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context, whose `setOver` sets the recipe drawn on top of every
-  frame at an amount),
+  around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context,
+  whose `setOver` sets the recipe drawn on top of every frame at an amount),
   `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
   sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
   press for the original), `FilmStrip`, `LookCard`, `ReelSheet`, `ShelfSheet` (the film shelf), `StockLabel` (the
@@ -59,7 +59,8 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   the banco keeps it), `useEditedLook.ts` (the recipe of a draft, built at most once per animation frame),
   `useBanco.ts` (the banco's history entry, save sheet, film profile list, and `saveFromBanco`, the writes of the save
   sheet's actions) and `useOver.ts` (the stock on top: the shelf's switch, which stock is on top, its saved recipe and
-  the amount it is drawn at, and what the strip renderer is told through `setOver`). The strip is hidden while the banco is open.
+  the amount it is drawn at, and what the strip renderer is told through `setOver`). The strip is hidden while the
+  banco is open.
 - The sala remembers the last reel shown by name in `localStorage['rawcinema.reel']`; everything else stays in
   IndexedDB, whose schema is at version 2: the `drafts` store (keyed by look id, or `originale` for the frame with no
   look) holds the banco's working copies, so that a page Android discards comes back with them. Another window still
