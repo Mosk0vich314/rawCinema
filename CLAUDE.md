@@ -23,7 +23,9 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   left out of the reel sheet, the sheet with the first family open and the second closed, screenshot `scaffale.png`,
   a stock picked and its label shown, screenshot `scaffale-etichetta.png`, the four buttons of the bottom bar inside
   the screen without overlapping, a tap on the strip's centre frame bringing the card back, the families deleted again)
-  and a change of reel from far along the strip; then
+  and a change of reel from far along the strip, and a made-up stock put on top of the look the strip rests on (chip
+  and card, strip not dimmed, photo changed, screenshot `sovrapposta.png`, Intensità pellicola at 0 giving back the
+  look alone, the export named after both, the chip's button taking the stock off); then
   `tests/e2e/update.mjs`: two builds whose decoder worker differs, served one after the other, check that the open
   app still opens photos after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting
   version only when no photo is open and nothing runs). Neither `test:gpu` nor `e2e`
@@ -33,14 +35,16 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   "GitHub Actions" on 2026-12-17 with the user's approval, so a push to `main` deploys the app; push only when the
   user asks. The app is live at https://mosk0vich314.github.io/rawCinema/.
 - Layout: `src/domain` (pure logic: `crs` XMP and RNI colour-table parsing, `dcp` camera profile, `recipe` slider
-  and curve maths, `look`, `compare` colour-difference measures), `src/engine` (rendering; `decode` LibRaw,
+  and curve maths, `look`, `compare` colour-difference measures; a render recipe holds a list of layers and a list of
+  colour tables, each placed after a number of layers, and `stackRecipes` in `recipe/variants.ts` draws a second
+  recipe after the first), `src/engine` (rendering; `decode` LibRaw,
   `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
   lives in `src/engine/tuning.ts`; `thumb` the strip frames: area-averaged reduced copy of the photo, frame order
   around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context),
   `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
   sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
   press for the original), `FilmStrip`, `LookCard`, `ReelSheet`, `ShelfSheet` (the film shelf), `StockLabel` (the
-  label of a stock on the photo) and `Readout`; the banco, stage 3, is described below), `src/domain/look/reels.ts`
+  label of a stock on the photo), `OverChip` (the chip of the stock on top, with its button) and `Readout`; the banco, stage 3, is described below), `src/domain/look/reels.ts`
   (looks grouped into reels: the groups holding a dated or created look) and `src/domain/look/shelf.ts` (the other
   groups, the shelf families), `src/harness` (entry of the GPU test page).
   `tests/gpu` and `tests/e2e` hold the browser tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
@@ -208,10 +212,8 @@ trial (plan Task 13); nobody has looked at the banco on the phone. The working l
 The RNI preset groups that are film stocks, not films, leave the strip for a shelf: "Bobine" lists only the cinema
 reels, and with a photo open "Scaffale" in the bottom bar opens the sheet "Scaffale delle pellicole", one fold-out
 family per group and a box per stock. The user chose variant A of `docs/design/stage2/09-scaffale.html`: a stock
-picked on the shelf replaces the look on the photo and shows a film-box label instead of the card. Stacking a stock on
-top of the current look, with a switch "sopra il look attuale" in the sheet, is the next step the user approved; it
-has no design yet. Design: `docs/superpowers/specs/2026-12-19-scaffale-design.md`. Plan:
-`docs/superpowers/plans/2026-12-19-scaffale.md`.
+picked on the shelf replaces the look on the photo and shows a film-box label instead of the card. Design:
+`docs/superpowers/specs/2026-12-19-scaffale-design.md`. Plan: `docs/superpowers/plans/2026-12-19-scaffale.md`.
 
 A group is a reel when one of its looks carries a year or was created in the app (`isReelGroup` in
 `src/domain/look/reels.ts`); every other group is a shelf family. An imported look counts by the year of its imported
@@ -222,8 +224,26 @@ Status (2026-12-19): built on branch `scaffale`, merged into `main` and deployed
 on the phone. The working ledger
 is the git-ignored `.superpowers/sdd/2026-12-19-scaffale/progress.md`.
 
+### Stacking (2026-12-20)
+
+With the switch "Sopra il look attuale" on in the shelf sheet, a stock picked on the shelf goes on top of the look on
+the photo instead of replacing it: the sheet closes, the card stays, the strip is not dimmed and its frames are drawn
+through the stock, a chip "sopra: <title>" (`OverChip`, button "Togli la pellicola sopra") sits above the card, and
+the slider, now "Intensità pellicola", starts at 100 and mixes the stock over the look (0 is the look alone). The look
+(or the banco's draft) stays at full strength. The export is named "<photo>-<look> + <stock>"; the banco title gets
+the suffix " + <stock>", and the save sheet says the stock on top is not saved in the look. Design:
+`docs/superpowers/specs/2026-12-19-sovrapposizione-design.md`. Plan:
+`docs/superpowers/plans/2026-12-20-sovrapposizione.md`.
+
+Limits: only two levels (a look, or a stock that replaced it, and one stock on top); the combination is not saved as a
+look; exposure is summed, and grain and vignette are combined, over all layers; every render takes about twice the
+passes. Status (2026-12-20): built on branch `sovrapposizione`, not merged, not pushed, not seen on the phone. The
+working ledger is the git-ignored `.superpowers/sdd/2026-12-20-sovrapposizione/`.
+
 ## Open items
 
+- Saving a stock-on-look combination as a look needs its own design. The strip's fluidity with a stock on top (about
+  twice the passes per frame) is to be checked on the phone.
 - Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports and the calibration
   exports proposed in `docs/notes/2026-12-fidelity.md` (Task 11-E: 15 files, names and settings listed there; the
   comparison tool already reads them).

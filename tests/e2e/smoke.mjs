@@ -11,7 +11,11 @@
 // sheet, leaving neither the look nor a draft behind. On the shelf it adds two made-up families of copies of an imported
 // look, checks that the reel sheet leaves them out, opens the shelf (screenshot scaffale.png), puts a stock on the
 // photo (screenshot scaffale-etichetta.png with its label), checks that the four buttons of the bottom bar fit the
-// screen, taps the strip's centre frame to bring the card back and deletes the copies again. Then it adds a
+// screen, taps the strip's centre frame to bring the card back and deletes the copies again. Then it puts a made-up
+// stock on top of the look the strip rests on, with the shelf's switch: the chip names the stock, the card stays, the strip
+// is not dimmed and the photo changes (screenshot sovrapposta.png); Intensità pellicola at 0 gives back the look alone
+// and at 100 the stock again; the export is named after both and has the full size; the chip's button takes the stock off
+// and the slider is Intensità again. Then it adds a
 // second reel of copies of an imported look (in the browser's own storage, under made-up names), rests the strip far
 // along the first reel and picks the second one: the strip must open on "Originale" with the photo back to the
 // original (a jump the strip makes itself was once reported as the user's choice). Any request to a host other than
@@ -59,6 +63,10 @@ const TEST_FAMILY_STOCKS = 40
 const SECOND_FAMILY = 'Seconda famiglia'
 const SECOND_FAMILY_STOCKS = 3
 const TEST_STOCK = 'Pellicola 3'
+/** The stock the stacking step puts on top of a look. It carries a setting of its own (a made-up value) so that it
+ *  differs from the look it is a copy of. */
+const OVER_STOCK = 'Pellicola sopra'
+const OVER_VALUES = { Saturation: -60 }
 
 /**
  * Waits until the photo shows the look asked for (aria-busy turns false) and the dip that brings it in has started
@@ -116,8 +124,8 @@ const removeLooks = (page, title, keep) =>
     { t: title, keep },
   )
 
-/** Stores copies of the first stored look with a film profile, each with the fields given (id, title, ...); resolves
- *  how many looks were stored before. */
+/** Stores copies of the first stored look with a film profile, each with the fields given (id, title, ..., and
+ *  values: slider settings that replace the model's); resolves how many looks were stored before. */
 const putLookCopies = (page, copies) =>
   inDatabase(
     page,
@@ -125,7 +133,11 @@ const putLookCopies = (page, copies) =>
       const looks = await all('looks')
       const model = looks.find((l) => l.profileUuid)
       const tx = database.transaction('looks', 'readwrite')
-      for (const copy of copies) tx.objectStore('looks').put({ ...model, ...copy })
+      // A copy's "values" are slider settings of its own, laid over the model's.
+      for (const { values, ...copy } of copies) {
+        const settings = values ? { ...model.settings, values: { ...model.settings.values, ...values } } : model.settings
+        tx.objectStore('looks').put({ ...model, settings, ...copy })
+      }
       await new Promise((resolve, reject) => {
         tx.oncomplete = resolve
         tx.onerror = () => reject(tx.error)
@@ -221,7 +233,7 @@ async function main() {
   const pageErrors = []
   const foreign = new Set()
   const real = realFiles()
-  const expected = real ? 8 : 3
+  const expected = real ? 9 : 3
   try {
     await mkdir(SHOTS, { recursive: true })
     preview = await startPreview()
@@ -517,6 +529,112 @@ async function main() {
         } finally {
           // The steps after this one, and a second run in this browser, find the library as it was.
           await removeLooksById(page, 'e2e-shelf-').catch(() => {})
+        }
+      })
+
+      await step('stack', async () => {
+        const footer = page.locator('footer.sala-bottom')
+        const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
+        const shelfButton = page.getByRole('button', { name: 'Scaffale', exact: true })
+        const card = page.getByRole('region', { name: 'Scheda del look' })
+        const label = page.getByRole('region', { name: 'Etichetta della pellicola' })
+        const chip = page.getByText(/^sopra: /)
+        const canvas = page.locator('.sala-canvas')
+        // The photo shows what it should: nothing is being drawn and the dip, if one ran, has ended.
+        const settled = async () => {
+          await page.waitForFunction(() => document.querySelector('[role="img"][aria-label^="Foto: "]')?.getAttribute('aria-busy') === 'false')
+          await page.locator('.sala-dip').waitFor({ state: 'detached', timeout: DIP_MS + DRY_MS + 5_000 })
+          await page.waitForTimeout(200)
+        }
+        // Takes the picture of the photo until it is (or is not) the one given, for up to TIMEOUT.
+        const photoIs = async (picture, same) => {
+          const deadline = Date.now() + TIMEOUT
+          for (;;) {
+            await settled()
+            const now = await canvas.screenshot()
+            if (now.equals(picture) === same) return true
+            if (Date.now() > deadline) return false
+            await page.waitForTimeout(200)
+          }
+        }
+        try {
+          await putLookCopies(page, [{ id: 'e2e-stack-0', title: OVER_STOCK, year: null, group: TEST_FAMILY, values: OVER_VALUES }])
+          await page.reload()
+          await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+          await strip.waitFor({ state: 'visible', timeout: 60_000 })
+          await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+          await shelfButton.waitFor({ state: 'visible' })
+
+          // The strip rests on the first look of the first reel, and the photo shows it.
+          await strip.focus()
+          await page.keyboard.press('ArrowRight')
+          await page.waitForFunction(() => {
+            const heading = document.querySelector('section[aria-label="Scheda del look"] h2')
+            return heading !== null && heading.textContent !== 'Originale'
+          })
+          const lookTitle = (await card.getByRole('heading', { level: 2 }).textContent()) ?? ''
+          await page.waitForFunction(
+            () => document.querySelectorAll('[role="listbox"] [role="option"]')[1]?.getAttribute('data-rendered') === 'true',
+            null,
+            { timeout: 60_000 },
+          )
+          await settled()
+          const alone = await canvas.screenshot()
+
+          await shelfButton.click()
+          const shelf = page.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+          await shelf.waitFor({ state: 'visible' })
+          const stackSwitch = shelf.getByRole('switch', { name: 'Sopra il look attuale', exact: true })
+          check((await stackSwitch.getAttribute('aria-checked')) === 'false', 'the switch is on before it was turned on')
+          await stackSwitch.click()
+          check((await stackSwitch.getAttribute('aria-checked')) === 'true', 'the switch did not turn on')
+          await shelf.getByRole('button', { name: OVER_STOCK, exact: true }).click()
+          await shelf.waitFor({ state: 'detached' })
+
+          await chip.waitFor({ state: 'visible' })
+          check((await chip.textContent()) === 'sopra: ' + OVER_STOCK, `the chip reads "${await chip.textContent()}"`)
+          check(await card.isVisible(), 'the card is gone with a stock on top')
+          check((await card.getByRole('heading', { level: 2 }).textContent()) === lookTitle, 'the card no longer shows the look')
+          check(!(await label.count()), 'the stock label shows for a stock on top')
+          check(!(await strip.getAttribute('class'))?.includes('sala-strip-dimmed'), 'the strip is dimmed with a stock on top')
+          check(await page.getByRole('slider', { name: 'Intensità pellicola', exact: true }).isVisible(), 'the slider is not "Intensità pellicola"')
+          check(!(await page.getByRole('slider', { name: 'Intensità', exact: true }).count()), 'a slider still named "Intensità" shows')
+          check((await page.getByRole('slider', { name: 'Intensità pellicola', exact: true }).inputValue()) === '100', 'the stock is not on top at 100')
+          check(await photoIs(alone, false), 'the photo did not change with the stock on top')
+          const stackShot = join(SHOTS, 'sovrapposta.png')
+          await page.screenshot({ path: stackShot })
+          shots.push(stackShot)
+
+          // Intensità pellicola at 0 is the look alone, at 100 the stock again.
+          const mix = page.getByRole('slider', { name: 'Intensità pellicola', exact: true })
+          await mix.focus()
+          await page.keyboard.press('Home')
+          check(await photoIs(alone, true), 'the photo is not the look alone with Intensità pellicola at 0')
+          await page.keyboard.press('End')
+          check(await photoIs(alone, false), 'the photo did not change with Intensità pellicola back at 100')
+
+          const name = real.sample.split(/[\\/]/).pop()
+          const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+          const file = join(SHOTS, download.suggestedFilename())
+          await download.saveAs(file)
+          shots.push(file)
+          const clean = (t) => t.replace(/[\\/:*?"<>|]/g, '').trim()
+          check(
+            download.suggestedFilename() === `${name.replace(/\.[^.]*$/, '')}-${clean(lookTitle)} + ${OVER_STOCK}.jpg`,
+            `file name ${download.suggestedFilename()}`,
+          )
+          const size = jpegSize(await readFile(file))
+          check([...size].sort().join('x') === [...FULL_SIZE].sort().join('x'), `the JPEG is ${size.join('x')}, not the full-size framing`)
+          await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+
+          // The chip's button takes the stock off: the look alone, Intensità again.
+          await page.getByRole('button', { name: 'Togli la pellicola sopra', exact: true }).click()
+          await chip.waitFor({ state: 'detached' })
+          check(!!(await page.getByRole('slider', { name: 'Intensità', exact: true }).count()), 'the slider is not "Intensità" after the stock came off')
+          check(!(await page.getByRole('slider', { name: 'Intensità pellicola' }).count()), 'the slider is still "Intensità pellicola"')
+          check(await photoIs(alone, true), 'the photo is not the look alone after the stock came off')
+        } finally {
+          await removeLooksById(page, 'e2e-stack-').catch(() => {})
         }
       })
 
