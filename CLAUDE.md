@@ -242,8 +242,11 @@ Limits: only two levels (a look, or a stock that replaced it, and one stock on t
 look; exposure is summed, and grain and vignette are combined, over all layers; the stock's local-contrast controls
 (texture, clarity, dehaze, highlights and shadows) read the blurred luminance maps of the base pass, not the look's
 output, as the two layers of a look already do (`ensureMaps` in `src/engine/gl/renderer.ts` builds one pair of maps
-from the base pass, kept until the base pass changes, and every adjust pass reads that pair); every render takes about twice the passes. Status (2026-12-20): built on branch `sovrapposizione`, not merged, not pushed, not seen on the phone. The
-working ledger is the git-ignored `.superpowers/sdd/2026-12-20-sovrapposizione/`.
+from the base pass, kept until the base pass changes, and every adjust pass reads that pair); every render takes about
+twice the passes.
+
+Status (2026-12-20): built on branch `sovrapposizione`, merged into `main` and deployed on the user's request; not
+seen on the phone. The working ledger is the git-ignored `.superpowers/sdd/2026-12-20-sovrapposizione/`.
 
 ## Open items
 
