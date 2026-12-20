@@ -1,11 +1,10 @@
 # Fotogramma (stage 4): design
 
-Date: 2026-12-20. Status: the engine part (this document up to "The screen") is being built on branch `fotogramma`
-on Claude's calls, the user having asked to go on without questions; the screen waits for the user's choice among the
-sketches in `docs/design/stage4/10-fotogramma.html`. Nothing here is approved by the user yet beyond what the first
-design (`2026-12-16-rawcinema-design.md`) says: "aspect ratio (original, 16:9, 1.85:1, 2.39:1, and others the builder
-finds useful), crop or letterbox with bars, optional caption, output size, export", and that the fotogramma "can widen
-[the framing] back to the full sensor area".
+Date: 2026-12-20. Status: the engine part is built on branch `fotogramma` on Claude's calls (the user asked to go on
+without questions); for the screen the user chose variant B of `docs/design/stage4/10-fotogramma.html` on 2026-12-20
+and it is being built. The first design (`2026-12-16-rawcinema-design.md`) asked for: "aspect ratio (original, 16:9,
+1.85:1, 2.39:1, and others the builder finds useful), crop or letterbox with bars, optional caption, output size,
+export", and that the fotogramma "can widen [the framing] back to the full sensor area".
 
 ## Intent
 
@@ -111,13 +110,35 @@ Grain cells are sized to the rendered image's long edge, and a reduced size rend
 its proportion to the picture, as in the full-size export. At the 2048 size of an a6700 photo the finest grain's cell
 falls below a pixel; how that looks has not been checked.
 
-### The screen (not decided)
+### The screen: "la moviola" (variant B, chosen by the user on 2026-12-20)
 
-"Esporta" in the sala opens the fotogramma instead of exporting at once: the photo with the chosen shape shown on it
-(the cut area dimmed or the bars drawn), the formats, the switches Bande and Didascalia, the size, "Tutto il sensore"
-when the photo has more sensor than framing, the position of the cut by dragging the photo, and the button that
-exports. How it looks and whether it is a sheet over the sala or a screen of its own is the user's choice among the
-sketches. The last choice is remembered on the device.
+The user chose variant B of `docs/design/stage4/10-fotogramma.html`. What follows is Claude's reading of it; the user
+has seen only the sketch.
+
+"Esporta" in the sala's bottom bar opens the moviola, a mode of the sala screen like the banco: the photo stays on the
+same canvas and session, the strip, the card, Intensità and the bottom bar give way to the moviola, and the phone's
+back button (or "‹ Sala") returns to the sala. Nothing is exported until the moviola's own "Esporta" is pressed; with
+nothing changed that export is today's.
+
+- **The photo** shows the result: the canvas draws exactly the kept area (with the vignette centred on it, as the
+  export does), inside a black stage that has the file's shape, so bars and the caption band appear where they will
+  be, and the caption is drawn in them as text. Holding the photo does not show the original here.
+- **The gates**: a row between two perforated edges, one "mascherino" per format (Originale, 16:9, 1.85, 2.39, 4:5,
+  1:1), each a small outline of its shape with its name; a tap chooses it, the chosen one is amber.
+- **Position**: when the format cuts the photo, dragging the photo along the cut axis moves the cut, and a slider
+  "Posizione del taglio" does the same for keyboard and screen reader; neither shows when nothing is cut.
+- **Switches**: "Bande nere"; "Didascalia" (off and disabled when there is no look and no stock on top, with the hint
+  "Senza un look non c'è didascalia."); "Tutto il sensore", only for a photo whose camera framing is smaller than
+  the image.
+- **Size**: "Piena", "4K" (3840), "Social" (2048); a size that would not reduce the file is disabled. Under it the
+  file's size, "circa <width> × <height>" (computed from the preview, so within a couple of pixels for a RAW).
+- **"Esporta"**: the wide amber button. Progress, "JPEG pronto" and "Condividi il JPEG" show in the moviola as they
+  do in the sala.
+- **Memory of the choice**: format, bars, caption and size are remembered on the device
+  (`localStorage['rawcinema.frame']`); the position goes back to the centre for each photo and each format, and
+  "Tutto il sensore" is off for each photo.
+- **Caption text**: the look's title and year; with a stock on top "LOOK + STOCK"; a stock alone on "Originale" gives
+  the stock's title.
 
 ## Tests
 
