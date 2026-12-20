@@ -1373,6 +1373,18 @@ const harness = {
     return toBase64(spliceSegments(new Uint8Array(await blob.arrayBuffer()), segments))
   },
 
+  /** A synthetic PNG (base64) of one colour with alpha (0 to 255), as a 2D canvas encodes it. */
+  async makePng(spec: { width: number; height: number; rgba: [number, number, number, number] }): Promise<string> {
+    const canvas = new OffscreenCanvas(spec.width, spec.height)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('no 2D canvas')
+    const [r, g, b, a] = spec.rgba
+    context.fillStyle = `rgba(${r}, ${g}, ${b}, ${a / 255})`
+    context.fillRect(0, 0, spec.width, spec.height)
+    const blob = await canvas.convertToBlob({ type: 'image/png' })
+    return toBase64(new Uint8Array(await blob.arrayBuffer()))
+  },
+
   /**
    * What decodePhoto makes of a whole file (base64): size, source, colour space, reduction and full size, the linear
    * values (0 to 1) of the pixels inset by 10 % from each corner (top left, top right, bottom right, bottom left) and

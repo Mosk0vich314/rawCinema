@@ -138,17 +138,23 @@ test('a JPEG with EXIF orientation 1, 6 or 8 comes out upright at full and at ha
   })
 })
 
-test("a DNG whose raw data is JPEG XL opens through its preview, turned by the DNG's orientation", { timeout: 120000 }, async () => {
+test("a DNG whose raw data is JPEG XL opens through its preview, turned once by the DNG's or the preview's orientation", { timeout: 120000 }, async () => {
   await withHarness(async (page) => {
+    // The preview without EXIF takes the DNG's Orientation 6; one carrying its own Orientation 6 takes only its own.
+    for (const own of [undefined, 6]) {
+      const jpeg = Buffer.from(await makeJpeg(page, { width: 80, height: 40, rgb: 'quadrants', orientation: own }), 'base64')
+      const dng = dngShell(jpeg, 80, 40).toString('base64')
+      for (const half of [false, true]) {
+        const s = await summary(page, dng, { half })
+        const label = `preview orientation ${own ?? 'none'}, half ${half}`
+        assert.equal(s.source, 'preview', label)
+        assert.deepEqual([s.width, s.height], half ? [20, 40] : [40, 80], `${label}: size`)
+        assert.deepEqual(s.full, { width: 40, height: 80 }, `${label}: full size`)
+        assert.deepEqual(s.corners.map(colourOf), UPRIGHT_CORNERS[6], `${label}: corners ${JSON.stringify(s.corners)}`)
+      }
+    }
     const jpeg = Buffer.from(await makeJpeg(page, { width: 80, height: 40, rgb: 'quadrants' }), 'base64')
     const dng = dngShell(jpeg, 80, 40).toString('base64')
-    for (const half of [false, true]) {
-      const s = await summary(page, dng, { half })
-      assert.equal(s.source, 'preview')
-      assert.deepEqual([s.width, s.height], half ? [20, 40] : [40, 80], `half ${half}: size`)
-      assert.deepEqual(s.full, { width: 40, height: 80 }, `half ${half}: full size`)
-      assert.deepEqual(s.corners.map(colourOf), UPRIGHT_CORNERS[6], `half ${half}: corners ${JSON.stringify(s.corners)}`)
-    }
     const raw = await page.evaluate(async (b) => {
       try {
         await window.__harness.decodePhotoSummary({ base64: b }, { half: true, source: 'raw' })
@@ -158,5 +164,46 @@ test("a DNG whose raw data is JPEG XL opens through its preview, turned by the D
       }
     }, dng)
     assert.equal(raw, 'rejected: DecodeError', 'with source raw the shell must fail in LibRaw, without the preview')
+  })
+})
+
+test('a preview taller than one band is turned band by band', { timeout: 120000 }, async () => {
+  await withHarness(async (page) => {
+    // 1200 upright rows: three bands of at most 512 at full size, two at half size; the corners and the centre lie in
+    // different bands.
+    const jpeg = Buffer.from(await makeJpeg(page, { width: 1200, height: 600, rgb: 'quadrants' }), 'base64')
+    const dng = dngShell(jpeg, 1200, 600).toString('base64')
+    for (const half of [false, true]) {
+      const s = await summary(page, dng, { half })
+      assert.deepEqual([s.width, s.height], half ? [300, 600] : [600, 1200], `half ${half}: size`)
+      assert.deepEqual(s.corners.map(colourOf), UPRIGHT_CORNERS[6], `half ${half}: corners ${JSON.stringify(s.corners)}`)
+      // The centre lies on the corner of four quadrants; it must have been drawn (not left white by a missed band).
+      assert.ok(Math.min(...s.centre) < 0.5, `half ${half}: centre ${s.centre}`)
+    }
+  })
+})
+
+test('transparent pixels are flattened onto white', { timeout: 120000 }, async () => {
+  await withHarness(async (page) => {
+    const clear = await page.evaluate(([s]) => window.__harness.makePng(s), [{ width: 32, height: 24, rgba: [0, 0, 0, 0] }])
+    const s = await summary(page, clear, { half: false })
+    assert.equal(s.source, 'developed')
+    assert.ok(near(s.centre, [1, 1, 1], 0.01), `a transparent PNG decoded to ${s.centre}`)
+    // Black at alpha 128 over white: about 127 of 255, sRGB-encoded, which is about 0.21 linear.
+    const half = await page.evaluate(([x]) => window.__harness.makePng(x), [{ width: 32, height: 24, rgba: [0, 0, 0, 128] }])
+    const h = await summary(page, half, { half: false })
+    assert.ok(near(h.centre, [0.212, 0.212, 0.212], 0.02), `a half-transparent black PNG decoded to ${h.centre}`)
+  })
+})
+
+test('a JPEG just above 60 megapixels is reduced by 2 before it enters the engine', { timeout: 300000 }, async () => {
+  await withHarness(async (page) => {
+    const jpeg = await makeJpeg(page, { width: 10001, height: 6000, rgb: [128, 128, 128] })
+    const s = await summary(page, jpeg, { half: true })
+    assert.equal(s.reducedBy, 2)
+    assert.deepEqual(s.full, { width: 5001, height: 3000 })
+    assert.deepEqual([s.width, s.height], [2501, 1500])
+    // sRGB 128 is 0.2158 linear, a grey in Display P3 too.
+    assert.ok(near(s.centre, [0.2158, 0.2158, 0.2158], 0.01), `centre ${s.centre}`)
   })
 })

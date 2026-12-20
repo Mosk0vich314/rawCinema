@@ -64,7 +64,7 @@ async function developedPath(decode: () => Promise<DecodedPhoto>): Promise<Decod
   }
 }
 
-/** The JPEG preview of a DNG, turned by the DNG's Orientation (the preview carries none of its own). */
+/** The JPEG preview of a DNG, turned by the DNG's Orientation unless the preview carries an Orientation of its own. */
 async function previewOf(bytes: ArrayBuffer, half: boolean): Promise<DecodedPhoto> {
   const info = readTiffInfo(bytes)
   if (!info?.preview) throw new DecodeError('the file holds no JPEG preview the app can read')

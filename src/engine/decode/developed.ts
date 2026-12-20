@@ -2,9 +2,10 @@
 // engine takes from a RAW: upright, linear 16-bit RGB, 3 values per pixel. The browser decodes the file and converts
 // its colours, whatever profile it embeds, into Display P3 (or sRGB where that is all its canvas gives); the 8-bit
 // values are linearised through the sRGB curve band by band, so that no second full-size 8-bit copy exists beside the
-// bitmap and the result.
+// bitmap and the result. Transparent pixels are flattened onto white.
 
 import { reductionFactor, SRGB_TO_LINEAR16, type DevelopedSpace } from '../../domain/photo/developed'
+import { jpegOrientation } from '../../domain/photo/jpegOrientation'
 import { DecodeError } from './decoder'
 import type { DecodedPhoto } from './decodePhoto'
 
@@ -28,8 +29,12 @@ interface Prepared {
 }
 
 /**
- * orientation: the EXIF code to apply when the encoded image carries none (a DNG preview); omitted: the file's own.
+ * orientation: the EXIF code of the container (a DNG's Orientation, for its preview), applied only when the encoded
+ * image carries no EXIF Orientation of its own; when it does, the browser applies the image's own and the option is
+ * ignored (Chromium applies a JPEG's EXIF Orientation whatever createImageBitmap is told). Omitted: the file's own.
  * size: the stored (not oriented) size of the encoded image when it is known before decoding (a JPEG's frame header).
+ * It needs a document (the main thread): the upright size of a picture with its own orientation is read from an image
+ * element, and workers have none.
  */
 export async function decodeDeveloped(
   encoded: Blob,
@@ -37,7 +42,8 @@ export async function decodeDeveloped(
 ): Promise<DecodedPhoto> {
   let prepared: Prepared | null = null
   try {
-    prepared = await prepare(encoded, opts)
+    const own = opts.orientation === undefined ? null : jpegOrientation(await encoded.arrayBuffer())
+    prepared = await prepare(encoded, own === null ? opts : { ...opts, orientation: undefined })
     return await convert(prepared)
   } catch (e) {
     if (e instanceof DecodeError) throw e
@@ -73,8 +79,9 @@ async function prepare(encoded: Blob, opts: { half: boolean; orientation?: numbe
       const stored = swapped(turned, out)
       const bitmap = await createImageBitmap(encoded, { resizeWidth: stored.width, resizeHeight: stored.height, resizeQuality: 'high' })
       if (bitmap.width !== stored.width || bitmap.height !== stored.height) {
+        const message = `the browser gave ${bitmap.width}x${bitmap.height} for ${stored.width}x${stored.height}`
         bitmap.close()
-        throw new DecodeError(`the browser gave ${bitmap.width}x${bitmap.height} for ${stored.width}x${stored.height}`)
+        throw new DecodeError(message)
       }
       return { bitmap, orientation, reducedBy, full, out }
     }
@@ -120,7 +127,7 @@ async function uprightSize(encoded: Blob): Promise<Size> {
 }
 
 /** The 2D transform that draws a stored image upright into width x height, for an EXIF orientation. */
-function orientationTransform(orientation: number, width: number, height: number): [number, number, number, number, number, number] {
+function orientationTransform(orientation: number, width: number, height: number): Transform {
   switch (orientation) {
     case 2:
       return [-1, 0, 0, 1, width, 0]
@@ -139,6 +146,20 @@ function orientationTransform(orientation: number, width: number, height: number
     default:
       return [1, 0, 0, 1, 0, 0]
   }
+}
+
+type Transform = [number, number, number, number, number, number]
+
+/**
+ * The rectangle of the stored bitmap that the transform draws onto the upright rectangle (x, y, width, height): the
+ * transform is a quarter turn or mirror with whole offsets, so its inverse is its transpose.
+ */
+function sourceRect([a, b, c, d, e, f]: Transform, x: number, y: number, width: number, height: number) {
+  const back = (u: number, v: number) => [a * (u - e) + b * (v - f), c * (u - e) + d * (v - f)]
+  const corners = [back(x, y), back(x + width, y + height)]
+  const left = Math.min(corners[0][0], corners[1][0])
+  const top = Math.min(corners[0][1], corners[1][1])
+  return { left, top, width: Math.abs(corners[0][0] - corners[1][0]), height: Math.abs(corners[0][1] - corners[1][1]) }
 }
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
@@ -163,10 +184,13 @@ async function convert({ bitmap, orientation, reducedBy, full, out }: Prepared):
       if (top > 0) await nextTask()
       const rows = Math.min(bandRows, height - top)
       context.setTransform(1, 0, 0, 1, 0, 0)
-      context.clearRect(0, 0, width, bandRows)
+      context.fillStyle = '#fff' // transparency is flattened onto white
+      context.fillRect(0, 0, width, bandRows)
       context.translate(0, -top)
       context.transform(...transform)
-      context.drawImage(bitmap, 0, 0)
+      // Only the part of the bitmap that lands on this band, drawn where the whole bitmap would put it.
+      const s = sourceRect(transform, 0, top, width, rows)
+      context.drawImage(bitmap, s.left, s.top, s.width, s.height, s.left, s.top, s.width, s.height)
       const rgba = context.getImageData(0, 0, width, rows, { colorSpace: space }).data
       let o = top * width * 3
       for (let i = 0; i < rgba.length; i += 4) {
