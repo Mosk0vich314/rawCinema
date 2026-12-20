@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { PROPHOTO_TO_SRGB } from '../../engine/gl/colorSpace'
 import {
+  beyondCeiling,
+  DEVELOPED_CEILING_PIXELS,
   DEVELOPED_MAX_PIXELS,
+  DEVELOPED_MAX_SIDE,
   developedCamera,
   reductionFactor,
+  reductionReason,
   routePhoto,
   SRGB_TO_LINEAR16,
 } from './developed'
@@ -46,6 +50,37 @@ describe('reductionFactor', () => {
     expect(reductionFactor(0, 0)).toBe(1)
     expect(reductionFactor(Number.NaN, 100)).toBe(1)
   })
+
+  it('also keeps the longer side within the GPU limit', () => {
+    expect(DEVELOPED_MAX_SIDE).toBe(16384)
+    expect(reductionFactor(17000, 3500)).toBe(2) // 59.5 MP, under the pixel limit but too wide
+    expect(reductionFactor(16384, 3000)).toBe(1)
+    expect(reductionFactor(16385, 3000)).toBe(2)
+    expect(reductionFactor(40000, 1000)).toBe(3)
+    expect(reductionFactor(3000, 32769)).toBe(3)
+  })
+})
+
+describe('reductionReason', () => {
+  it('is null without a reduction, megapixels when the pixel limit applies and side when only the side does', () => {
+    expect(reductionReason(8160, 6120)).toBeNull()
+    expect(reductionReason(16384, 3000)).toBeNull()
+    expect(reductionReason(10001, 6000)).toBe('megapixels')
+    expect(reductionReason(30000, 20000)).toBe('megapixels') // both limits apply: megapixels first
+    expect(reductionReason(17000, 3500)).toBe('side')
+    expect(reductionReason(16385, 3000)).toBe('side')
+    expect(reductionReason(0, 0)).toBeNull()
+  })
+})
+
+describe('beyondCeiling', () => {
+  it('lets the 200 MP mode of the phone through and stops a frame header above 250 MP', () => {
+    expect(DEVELOPED_CEILING_PIXELS).toBe(250_000_000)
+    expect(beyondCeiling({ width: 16320, height: 12240 })).toBe(false)
+    expect(beyondCeiling({ width: 20000, height: 12500 })).toBe(false)
+    expect(beyondCeiling({ width: 20001, height: 12500 })).toBe(true)
+    expect(beyondCeiling({ width: 65535, height: 65535 })).toBe(true)
+  })
 })
 
 describe('developedCamera', () => {
@@ -62,6 +97,11 @@ describe('developedCamera', () => {
       expect(c.hasToneCurve).toBe(false)
       expect(c.cameraToProPhoto).toHaveLength(9)
     }
+  })
+
+  it('records the space it was built for', () => {
+    expect(developedCamera('display-p3').space).toBe('display-p3')
+    expect(developedCamera('srgb').space).toBe('srgb')
   })
 
   it('maps white to white', () => {

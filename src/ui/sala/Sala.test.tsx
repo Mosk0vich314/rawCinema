@@ -61,6 +61,7 @@ const image = (): DecodedPhoto => ({
   reducedBy: 1,
   space: null,
   full: null,
+  reduction: null,
 })
 
 /** Every look gets its own exposure, so that the recipes of two looks always differ. */

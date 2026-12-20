@@ -4,7 +4,7 @@
 // values are linearised through the sRGB curve band by band, so that no second full-size 8-bit copy exists beside the
 // bitmap and the result. Transparent pixels are flattened onto white.
 
-import { reductionFactor, SRGB_TO_LINEAR16, type DevelopedSpace } from '../../domain/photo/developed'
+import { reductionFactor, reductionReason, SRGB_TO_LINEAR16, type DevelopedSpace, type ReductionReason } from '../../domain/photo/developed'
 import { jpegOrientation } from '../../domain/photo/jpegOrientation'
 import { DecodeError } from './decoder'
 import type { DecodedPhoto } from './decodePhoto'
@@ -22,6 +22,7 @@ interface Prepared {
   bitmap: ImageBitmap
   orientation: number
   reducedBy: number
+  reduction: ReductionReason | null
   /** Upright size at full size, after reduction. */
   full: Size
   /** Upright size of the result. */
@@ -73,6 +74,7 @@ async function prepare(encoded: Blob, opts: { half: boolean; orientation?: numbe
   // the given orientation, or from the browser, which applies the file's own.
   if (opts.size) {
     const reducedBy = reductionFactor(opts.size.width, opts.size.height)
+    const reduction = reductionReason(opts.size.width, opts.size.height)
     if (reducedBy > 1 || opts.half) {
       const upright = explicit ? swapped(turned, opts.size) : await uprightSize(encoded)
       const { full, out } = sizes(upright, reducedBy, opts.half)
@@ -83,7 +85,7 @@ async function prepare(encoded: Blob, opts: { half: boolean; orientation?: numbe
         bitmap.close()
         throw new DecodeError(message)
       }
-      return { bitmap, orientation, reducedBy, full, out }
+      return { bitmap, orientation, reducedBy, reduction, full, out }
     }
   }
 
@@ -91,15 +93,17 @@ async function prepare(encoded: Blob, opts: { half: boolean; orientation?: numbe
   const original = await createImageBitmap(encoded)
   try {
     const upright = swapped(turned, { width: original.width, height: original.height })
-    const reducedBy = opts.size ? reductionFactor(opts.size.width, opts.size.height) : reductionFactor(upright.width, upright.height)
+    const measured = opts.size ?? upright
+    const reducedBy = reductionFactor(measured.width, measured.height)
+    const reduction = reductionReason(measured.width, measured.height)
     const { full, out } = sizes(upright, reducedBy, opts.half)
     const stored = swapped(turned, out)
     if (stored.width === original.width && stored.height === original.height) {
-      return { bitmap: original, orientation, reducedBy, full, out }
+      return { bitmap: original, orientation, reducedBy, reduction, full, out }
     }
     const bitmap = await createImageBitmap(original, { resizeWidth: stored.width, resizeHeight: stored.height, resizeQuality: 'high' })
     original.close()
-    return { bitmap, orientation, reducedBy, full, out }
+    return { bitmap, orientation, reducedBy, reduction, full, out }
   } catch (e) {
     original.close()
     throw e
@@ -164,7 +168,7 @@ function sourceRect([a, b, c, d, e, f]: Transform, x: number, y: number, width: 
 
 const nextTask = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
-async function convert({ bitmap, orientation, reducedBy, full, out }: Prepared): Promise<DecodedPhoto> {
+async function convert({ bitmap, orientation, reducedBy, reduction, full, out }: Prepared): Promise<DecodedPhoto> {
   const { width, height } = out
   if (!(width > 0 && height > 0)) throw new DecodeError('the picture has no pixels')
   const data = new Uint16Array(width * height * 3)
@@ -211,6 +215,7 @@ async function convert({ bitmap, orientation, reducedBy, full, out }: Prepared):
       rgbCam: null,
       source: 'developed',
       reducedBy,
+      reduction,
       space,
       full,
     }

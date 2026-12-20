@@ -37,6 +37,7 @@ const image = (): DecodedPhoto => ({
   reducedBy: 1,
   space: null,
   full: null,
+  reduction: null,
 })
 
 const DEVELOPED_NOTE = 'Foto già sviluppata (JPEG): i look sono pensati per i RAW, qui la resa è indicativa.'
@@ -51,6 +52,7 @@ const developedImage = (over: Partial<DecodedPhoto> = {}): DecodedPhoto => ({
   source: 'developed',
   space: 'display-p3',
   full: { width: 8, height: 6 },
+  reduction: null,
   ...over,
 })
 
@@ -204,12 +206,20 @@ describe('usePhotoSession developed photos', () => {
   it('adds the full-size reduced dimensions to the note of a photo above 60 megapixels', async () => {
     // Opened at half size of the reduced picture: 2500x1500 on screen, 5000x3000 at full size.
     vi.mocked(decodePhoto).mockImplementation(async () =>
-      developedImage({ reducedBy: 2, width: 2500, height: 1500, full: { width: 5000, height: 3000 } }),
+      developedImage({ reducedBy: 2, reduction: 'megapixels', width: 2500, height: 1500, full: { width: 5000, height: 3000 } }),
     )
     await openPhoto('grande.jpg')
     expect(session.photo?.cameraNote).toBe(
       `${DEVELOPED_NOTE} La foto supera i 60 megapixel: è stata ridotta a 5000x3000.`,
     )
+  })
+
+  it('says that a photo too wide for the graphics was reduced, not that it has too many megapixels', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () =>
+      developedImage({ reducedBy: 2, reduction: 'side', width: 4250, height: 875, full: { width: 8500, height: 1750 } }),
+    )
+    await openPhoto('larga.jpg')
+    expect(session.photo?.cameraNote).toBe(`${DEVELOPED_NOTE} La foto è troppo larga per la grafica: è stata ridotta a 8500x1750.`)
   })
 
   it('does not add the reduced note when the photo was not reduced', async () => {

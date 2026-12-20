@@ -21,6 +21,8 @@ export interface CameraTransform {
   hasToneCurve: boolean
   /** The image is already developed (a JPEG): the renderer applies no base curve to it. */
   developed?: boolean
+  /** The colour space of a developed picture, which the matrix above was built for. */
+  space?: 'display-p3' | 'srgb'
 }
 
 type Vec3 = [number, number, number]

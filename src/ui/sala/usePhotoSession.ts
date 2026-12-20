@@ -116,9 +116,12 @@ async function cameraFor(image: RawImage): Promise<CameraLookup & { dcp: DcpProf
  */
 function developedLookup(image: DecodedPhoto): CameraLookup {
   const intro = image.source === 'preview' ? PREVIEW_NOTE : DEVELOPED_NOTE
+  const size = image.full ? `${image.full.width}x${image.full.height}` : ''
   const reduced =
     image.reducedBy > 1 && image.full
-      ? ` La foto supera i 60 megapixel: è stata ridotta a ${image.full.width}x${image.full.height}.`
+      ? image.reduction === 'side'
+        ? ` La foto è troppo larga per la grafica: è stata ridotta a ${size}.`
+        : ` La foto supera i 60 megapixel: è stata ridotta a ${size}.`
       : ''
   return { camera: developedCamera(image.space ?? 'srgb'), cameraNote: intro + reduced, asShot: null }
 }
@@ -194,7 +197,7 @@ export function usePhotoSession(): PhotoSession {
       renderer.onContextRestored(() => restoredRef.current())
       rendererRef.current = renderer
     }
-    const image = await decodePhoto(bytes.slice(0), { half: true, source })
+    const image = await decodePhoto(bytes, { half: true, source })
     let camera: Looked
     let basis = basisRef.current
     if (known) camera = known

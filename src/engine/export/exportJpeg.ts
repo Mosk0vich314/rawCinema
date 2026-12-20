@@ -7,8 +7,7 @@
 
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { RenderRecipe } from '../../domain/recipe/layer'
-import type { RawImage } from '../decode/decoder'
-import { decodePhoto, type PhotoSource } from '../decode/decodePhoto'
+import { decodePhoto, type DecodedPhoto, type PhotoSource } from '../decode/decodePhoto'
 import { ContextLost, createRenderer, type Renderer } from '../gl/renderer'
 import { planTiles } from './tiles'
 
@@ -33,7 +32,7 @@ const nextFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 /**
  * The camera's framing of the photo at full resolution through the recipe, as a JPEG. bytes is left intact (the
- * decoder works on a copy). Pass the source the preview was decoded through: an export never comes from another path
+ * decoder leaves its input alone). Pass the source the preview was decoded through: an export never comes from another path
  * than the photo on screen.
  */
 export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camera: CameraTransform | null, opts: ExportOptions = {}): Promise<Blob> {
@@ -43,7 +42,12 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
   let renderer: Renderer | null = null
   let output: HTMLCanvasElement | null = null
   try {
-    let image: RawImage | null = await decodePhoto(bytes, { half: false, source: opts.source })
+    let image: DecodedPhoto | null = await decodePhoto(bytes, { half: false, source: opts.source })
+    // The matrix of a developed picture's camera was built for the space of the first decode (the preview's); a decode
+    // that gives another space would be rendered with the wrong colours, so the export stops instead.
+    if (camera?.developed && camera.space !== image.space) {
+      throw new Error(`the export decoded the picture in ${image.space ?? 'no colour space'}, the preview in ${camera.space}`)
+    }
     progress(DECODED)
     await nextFrame()
 

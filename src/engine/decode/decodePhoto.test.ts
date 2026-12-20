@@ -30,11 +30,26 @@ const developed = (): DecodedPhoto => ({
   source: 'developed',
   space: 'display-p3',
   full: { width: 2, height: 1 },
+  reduction: null,
 })
 
 /** SOI, a baseline frame header of 80x40 with three components, EOI. */
 function jpeg(): ArrayBuffer {
   return Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, 0, 40, 0, 80, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9]).buffer
+}
+
+/** SOI and a baseline frame header declaring width x height, then EOI. */
+function jpegOf(width: number, height: number) {
+  return Uint8Array.from([
+    0xff, 0xd8, 0xff, 0xc0, 0, 17, 8, height >> 8, height & 255, width >> 8, width & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1, 0xff, 0xd9,
+  ])
+}
+
+/** A DNG-like file whose first preview starts with a frame header of the given size. */
+function dngWithPreview(width: number, height: number, rawCompression: number): ArrayBuffer {
+  const { buffer, previews } = buildDngLike({ rawCompression, previews: [{ width, height }] })
+  new Uint8Array(buffer).set(jpegOf(width, height), previews[0].offset)
+  return buffer
 }
 
 /** Bytes that are neither a JPEG nor a TIFF (a PNG signature, say). */
@@ -129,6 +144,45 @@ describe('decodePhoto without a source', () => {
     expect(given).not.toBe(bytes)
     expect(new Uint8Array(given)).toEqual(new Uint8Array(bytes))
     expect(bytes.byteLength).toBe(12)
+  })
+})
+
+describe('decodePhoto and the 250 megapixel ceiling', () => {
+  it('refuses a JPEG whose frame header declares more, before the browser is asked to decode it', async () => {
+    await expect(decodePhoto(jpegOf(20001, 12500).buffer, { half: true })).rejects.toBeInstanceOf(DecodeError)
+    await expect(decodePhoto(jpegOf(65535, 65535).buffer, { half: false, source: 'developed' })).rejects.toBeInstanceOf(DecodeError)
+    expect(decodeDeveloped).not.toHaveBeenCalled()
+    expect(decodeRaw).not.toHaveBeenCalled()
+  })
+
+  it('refuses the preview of a DNG the same way', async () => {
+    const big = dngWithPreview(20001, 12500, 52546)
+    await expect(decodePhoto(big, { half: true })).rejects.toBeInstanceOf(DecodeError)
+    await expect(decodePhoto(big, { half: true, source: 'preview' })).rejects.toBeInstanceOf(DecodeError)
+    expect(decodeDeveloped).not.toHaveBeenCalled()
+  })
+
+  it("lets the phone's 200 MP mode through", async () => {
+    const photo = await decodePhoto(jpegOf(16320, 12240).buffer, { half: true })
+    expect(photo.source).toBe('developed')
+    expect(decodeDeveloped).toHaveBeenCalledTimes(1)
+    expect(developedCall()[1]).toEqual({ half: true, size: { width: 16320, height: 12240 } })
+    await decodePhoto(dngWithPreview(16320, 12240, 52546), { half: true })
+    expect(decodeDeveloped).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('decodePhoto leaves the bytes it is given untouched', () => {
+  it('on the developed path and on the preview path', async () => {
+    const jpg = jpeg()
+    const dng = dngWithPreview(80, 40, 52546)
+    const copies = [new Uint8Array(jpg).slice(), new Uint8Array(dng).slice()]
+    await decodePhoto(jpg, { half: true })
+    await decodePhoto(dng, { half: true })
+    expect(jpg.byteLength).toBe(copies[0].length)
+    expect(dng.byteLength).toBe(copies[1].length)
+    expect(new Uint8Array(jpg)).toEqual(copies[0])
+    expect(new Uint8Array(dng)).toEqual(copies[1])
   })
 })
 

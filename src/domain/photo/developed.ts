@@ -8,6 +8,15 @@ import { readTiffInfo } from './tiff'
 /** Pictures above this many pixels are reduced by a whole factor before they enter the engine. */
 export const DEVELOPED_MAX_PIXELS = 60_000_000
 
+/** Longest side the engine takes: the renderer refuses a larger one (the GPU's MAX_TEXTURE_SIZE, 16384 on most). */
+export const DEVELOPED_MAX_SIDE = 16384
+
+/**
+ * A JPEG whose frame header declares more pixels than this is refused before the browser is asked to decode it. The
+ * phone's 200 MP mode (16320x12240, 199.8 MP) passes.
+ */
+export const DEVELOPED_CEILING_PIXELS = 250_000_000
+
 /** The colour space the browser is asked for when it converts the picture. Both use the sRGB transfer curve. */
 export type DevelopedSpace = 'display-p3' | 'srgb'
 
@@ -18,14 +27,37 @@ export const SRGB_TO_LINEAR16: Uint16Array = Uint16Array.from({ length: 256 }, (
   return Math.round(linear * 65535)
 })
 
-/** Smallest whole k >= 1 with ceil(w / k) * ceil(h / k) <= DEVELOPED_MAX_PIXELS. 1 for a size that is not usable. */
+const usable = (width: number, height: number) => width > 0 && height > 0 && Number.isFinite(width) && Number.isFinite(height)
+
+/**
+ * Smallest whole k >= 1 with ceil(w / k) * ceil(h / k) <= DEVELOPED_MAX_PIXELS and the longer of the two reduced sides
+ * at most DEVELOPED_MAX_SIDE. 1 for a size that is not usable.
+ */
 export function reductionFactor(width: number, height: number): number {
-  if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) return 1
-  // Below sqrt(w * h / max) the product is above the limit whatever the rounding, so start there.
-  let k = Math.max(1, Math.floor(Math.sqrt((width * height) / DEVELOPED_MAX_PIXELS)))
-  while (Math.ceil(width / k) * Math.ceil(height / k) > DEVELOPED_MAX_PIXELS) k++
+  if (!usable(width, height)) return 1
+  // Below these two bounds the limits are exceeded whatever the rounding, so start at the larger one.
+  let k = Math.max(1, Math.floor(Math.sqrt((width * height) / DEVELOPED_MAX_PIXELS)), Math.ceil(Math.max(width, height) / DEVELOPED_MAX_SIDE) - 1)
+  while (
+    Math.ceil(width / k) * Math.ceil(height / k) > DEVELOPED_MAX_PIXELS ||
+    Math.max(Math.ceil(width / k), Math.ceil(height / k)) > DEVELOPED_MAX_SIDE
+  ) {
+    k++
+  }
   return k
 }
+
+/** Why a picture is reduced: it has too many pixels, or a side the GPU cannot take. */
+export type ReductionReason = 'megapixels' | 'side'
+
+/** The reason reductionFactor is above 1 for this size (megapixels first when both apply); null when it is 1. */
+export function reductionReason(width: number, height: number): ReductionReason | null {
+  if (reductionFactor(width, height) === 1) return null
+  return Math.ceil(width) * Math.ceil(height) > DEVELOPED_MAX_PIXELS ? 'megapixels' : 'side'
+}
+
+/** True when a frame header declares more pixels than DEVELOPED_CEILING_PIXELS. */
+export const beyondCeiling = (size: { width: number; height: number }): boolean =>
+  size.width * size.height > DEVELOPED_CEILING_PIXELS
 
 /** Linear RGB of the space (D65) to linear ProPhoto (D50, Bradford), row-major. */
 export function developedCamera(space: DevelopedSpace): CameraTransform {
@@ -38,6 +70,7 @@ export function developedCamera(space: DevelopedSpace): CameraTransform {
     baselineExposureOffset: 0,
     hasToneCurve: false,
     developed: true,
+    space,
   }
 }
 

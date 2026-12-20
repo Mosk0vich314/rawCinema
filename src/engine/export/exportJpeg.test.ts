@@ -1,6 +1,7 @@
 import { contextStub } from '../../ui/sala/canvas.testutil'
 import { NO_LOOK } from '../../data/lookRecipes'
 import { decodePhoto, type DecodedPhoto } from '../decode/decodePhoto'
+import { developedCamera } from '../../domain/photo/developed'
 import { createRenderer, type Renderer } from '../gl/renderer'
 import { exportJpeg } from './exportJpeg'
 
@@ -24,6 +25,7 @@ const image = (): DecodedPhoto => ({
   reducedBy: 1,
   space: 'srgb',
   full: { width: 8, height: 6 },
+  reduction: null,
 })
 
 let renderer: { [K in keyof Renderer]: ReturnType<typeof vi.fn> }
@@ -72,8 +74,27 @@ describe('exportJpeg', () => {
     expect(renderer.render).toHaveBeenCalledWith(expect.objectContaining({ x: 1, y: 1, width: 4, height: 3 }))
   })
 
-  it('lets the file decide the source when none is given', async () => {
-    await exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, null)
-    expect(vi.mocked(decodePhoto).mock.calls[0][1]).toEqual({ half: false, source: undefined })
+  it('returns the encoded JPEG, reports progress up to 1 and frees the renderer', async () => {
+    const progress: number[] = []
+    const blob = await exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, null, { onProgress: (f) => progress.push(f) })
+    expect(blob.size).toBe(4) // what toBlob gave
+    expect(progress[0]).toBe(0)
+    expect(progress.at(-1)).toBe(1)
+    expect(progress).toEqual([...progress].sort((a, b) => a - b))
+    expect(renderer.setImage).toHaveBeenCalledWith(expect.objectContaining({ width: 8, height: 6 }), { keepData: false })
+    expect(renderer.destroy).toHaveBeenCalled()
+  })
+
+  it("renders a developed picture whose decoded space is the one its camera was built for", async () => {
+    const camera = developedCamera('srgb')
+    await exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, camera, { source: 'developed' })
+    expect(renderer.setCamera).toHaveBeenCalledWith(camera)
+  })
+
+  it('stops when the space of the full-size decode is not the space of the preview the camera was built for', async () => {
+    await expect(exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, developedCamera('display-p3'))).rejects.toThrow(/display-p3/)
+    expect(renderer.render).not.toHaveBeenCalled()
+    vi.mocked(decodePhoto).mockImplementation(async () => ({ ...image(), source: 'raw', space: null }))
+    await expect(exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, developedCamera('srgb'))).rejects.toThrow(/no colour space/)
   })
 })

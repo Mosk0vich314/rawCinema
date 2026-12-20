@@ -2,6 +2,7 @@
 
 const TAG_ORIENTATION = 0x0112
 const TYPE_SHORT = 3
+const TYPE_LONG = 4
 
 /**
  * The Orientation tag (1..8) of IFD0 in the JPEG's APP1 "Exif" segment; null when the file is not a JPEG, has no such
@@ -56,8 +57,9 @@ function fromTiff(view: DataView, start: number, end: number): number | null {
     const entry = ifd + 2 + i * 12
     if (entry + 12 > end) return null
     if (view.getUint16(entry, little) !== TAG_ORIENTATION) continue
-    if (view.getUint16(entry + 2, little) !== TYPE_SHORT || view.getUint32(entry + 4, little) < 1) return null
-    const value = view.getUint16(entry + 8, little)
+    const type = view.getUint16(entry + 2, little)
+    if ((type !== TYPE_SHORT && type !== TYPE_LONG) || view.getUint32(entry + 4, little) < 1) return null
+    const value = type === TYPE_SHORT ? view.getUint16(entry + 8, little) : view.getUint32(entry + 8, little)
     return value >= 1 && value <= 8 ? value : null
   }
   return null

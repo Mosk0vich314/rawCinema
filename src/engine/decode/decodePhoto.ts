@@ -1,7 +1,7 @@
 // The one entry point for opening a photo: a RAW through LibRaw, a developed picture (a JPEG, or any still image the
 // browser reads) or the JPEG preview inside a DNG through the browser (spec, "One decode entry point").
 
-import { routePhoto, type DevelopedSpace } from '../../domain/photo/developed'
+import { beyondCeiling, routePhoto, type DevelopedSpace, type ReductionReason } from '../../domain/photo/developed'
 import { jpegSize } from '../../domain/photo/jpegSize'
 import { readTiffInfo } from '../../domain/photo/tiff'
 import { DecodeError, decodeRaw, type RawImage } from './decoder'
@@ -15,6 +15,8 @@ export interface DecodedPhoto extends RawImage {
   space: DevelopedSpace | null
   /** Upright size a full-size decode of this source gives, after reduction; null for 'raw'. */
   full: { width: number; height: number } | null
+  /** Why the picture was reduced (reducedBy above 1); null when it was not, and for 'raw'. */
+  reduction: ReductionReason | null
 }
 
 /**
@@ -25,8 +27,13 @@ export interface DecodedPhoto extends RawImage {
  */
 export async function decodePhoto(bytes: ArrayBuffer, opts: { half: boolean; source?: PhotoSource }): Promise<DecodedPhoto> {
   const { half } = opts
-  const raw = async (): Promise<DecodedPhoto> => ({ ...(await decodeRaw(bytes.slice(0), { half })), space: null, full: null })
-  const developed = () => developedPath(() => decodeDeveloped(new Blob([bytes]), { half, size: jpegSize(bytes) }))
+  const raw = async (): Promise<DecodedPhoto> => ({ ...(await decodeRaw(bytes.slice(0), { half })), space: null, full: null, reduction: null })
+  const developed = () =>
+    developedPath(() => {
+      const size = jpegSize(bytes)
+      refuseBeyondCeiling(size)
+      return decodeDeveloped(new Blob([bytes]), { half, size })
+    })
   const preview = () => developedPath(() => previewOf(bytes, half))
   const rawThen = async (fallback: () => Promise<DecodedPhoto>): Promise<DecodedPhoto> => {
     try {
@@ -54,6 +61,11 @@ export async function decodePhoto(bytes: ArrayBuffer, opts: { half: boolean; sou
   }
 }
 
+/** A JPEG that declares more pixels than the ceiling is refused before the browser is asked to decode it. */
+function refuseBeyondCeiling(size: { width: number; height: number } | null): void {
+  if (size && beyondCeiling(size)) throw new DecodeError(`the picture is too large: ${size.width}x${size.height} pixels`)
+}
+
 /** Every failure of the developed path is a DecodeError. */
 async function developedPath(decode: () => Promise<DecodedPhoto>): Promise<DecodedPhoto> {
   try {
@@ -70,6 +82,8 @@ async function previewOf(bytes: ArrayBuffer, half: boolean): Promise<DecodedPhot
   if (!info?.preview) throw new DecodeError('the file holds no JPEG preview the app can read')
   const { offset, length } = info.preview
   const piece = bytes.slice(offset, offset + length)
-  const photo = await decodeDeveloped(new Blob([piece]), { half, orientation: info.orientation, size: jpegSize(piece) })
+  const size = jpegSize(piece)
+  refuseBeyondCeiling(size)
+  const photo = await decodeDeveloped(new Blob([piece]), { half, orientation: info.orientation, size })
   return { ...photo, source: 'preview' }
 }
