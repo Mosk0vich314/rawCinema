@@ -1,13 +1,14 @@
-// Full-resolution JPEG export. The RAW file is decoded again at full size (the preview works at half size), and the
-// camera's framing is rendered in tiles of at most EXPORT_TILE pixels: the renderer sizes its float targets to what
-// it renders, so no float target ever covers the whole image. Each tile is read back and copied into a 2D canvas of
-// the framing's size, which the browser encodes as JPEG. The blurred luminance maps of the local controls are built
-// by the renderer from a reduced render of the whole image (long edge at most FINE_MAP_LONG_EDGE), once, and serve
-// every tile alike.
+// Full-resolution JPEG export. The photo is decoded again at full size (the preview works at half size), through the
+// same path the preview took (a RAW, a developed picture or a DNG's preview: opts.source), and the camera's framing
+// is rendered in tiles of at most EXPORT_TILE pixels: the renderer sizes its float targets to what it renders, so no
+// float target ever covers the whole image. Each tile is read back and copied into a 2D canvas of the framing's size,
+// which the browser encodes as JPEG. The blurred luminance maps of the local controls are built by the renderer from
+// a reduced render of the whole image (long edge at most FINE_MAP_LONG_EDGE), once, and serve every tile alike.
 
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { RenderRecipe } from '../../domain/recipe/layer'
-import { decodeRaw, type RawImage } from '../decode/decoder'
+import type { RawImage } from '../decode/decoder'
+import { decodePhoto, type PhotoSource } from '../decode/decodePhoto'
 import { ContextLost, createRenderer, type Renderer } from '../gl/renderer'
 import { planTiles } from './tiles'
 
@@ -23,14 +24,17 @@ export interface ExportOptions {
   quality?: number
   /** Called with the fraction done, 0 to 1. */
   onProgress?: (fraction: number) => void
+  /** The path the photo on screen was decoded through; without it the file's first bytes decide. */
+  source?: PhotoSource
 }
 
 /** Lets the page repaint (progress) between steps that block the main thread. */
 const nextFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 /**
- * The camera's framing of the RAW file at full resolution through the recipe, as a JPEG. bytes is left intact (the
- * decoder receives a copy).
+ * The camera's framing of the photo at full resolution through the recipe, as a JPEG. bytes is left intact (the
+ * decoder works on a copy). Pass the source the preview was decoded through: an export never comes from another path
+ * than the photo on screen.
  */
 export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camera: CameraTransform | null, opts: ExportOptions = {}): Promise<Blob> {
   const quality = opts.quality ?? 0.95
@@ -39,7 +43,7 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
   let renderer: Renderer | null = null
   let output: HTMLCanvasElement | null = null
   try {
-    let image: RawImage | null = await decodeRaw(bytes.slice(0), { half: false })
+    let image: RawImage | null = await decodePhoto(bytes, { half: false, source: opts.source })
     progress(DECODED)
     await nextFrame()
 

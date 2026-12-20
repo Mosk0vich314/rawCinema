@@ -5,14 +5,15 @@ import { resetDb } from '../../data/db.testutil'
 import { toFile } from '../../data/files.testutil'
 import { NO_LOOK } from '../../data/lookRecipes'
 import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
-import { decodeRaw, type RawImage } from '../../engine/decode/decoder'
+import { DecodeError } from '../../engine/decode/decoder'
+import { decodePhoto, type DecodedPhoto } from '../../engine/decode/decodePhoto'
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { createRenderer, type Renderer } from '../../engine/gl/renderer'
 import { messageOf, usePhotoSession, type PhotoSession } from './usePhotoSession'
 
-vi.mock('../../engine/decode/decoder', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../engine/decode/decoder')>()),
-  decodeRaw: vi.fn(),
+vi.mock('../../engine/decode/decodePhoto', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../engine/decode/decodePhoto')>()),
+  decodePhoto: vi.fn(),
 }))
 vi.mock('../../engine/gl/renderer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../engine/gl/renderer')>()),
@@ -22,7 +23,7 @@ vi.mock('../../engine/export/exportJpeg', () => ({ exportJpeg: vi.fn() }))
 
 const MODEL = 'Sony ILCE-6700'
 
-const image = (): RawImage => ({
+const image = (): DecodedPhoto => ({
   width: 8,
   height: 6,
   data: new Uint16Array(8 * 6 * 3),
@@ -34,6 +35,23 @@ const image = (): RawImage => ({
   rgbCam: null,
   source: 'raw',
   reducedBy: 1,
+  space: null,
+  full: null,
+})
+
+const DEVELOPED_NOTE = 'Foto già sviluppata (JPEG): i look sono pensati per i RAW, qui la resa è indicativa.'
+const PREVIEW_NOTE =
+  "Questo DNG non si può ancora decodificare: uso l'anteprima JPEG che contiene. I look sono pensati per i RAW, qui la resa è indicativa."
+
+/** What the decoder gives for a JPEG: no camera, no neutral, the colour space it was converted to. */
+const developedImage = (over: Partial<DecodedPhoto> = {}): DecodedPhoto => ({
+  ...image(),
+  model: '',
+  neutral: [1, 1, 1],
+  source: 'developed',
+  space: 'display-p3',
+  full: { width: 8, height: 6 },
+  ...over,
 })
 
 let renderer: { [K in keyof Renderer]: ReturnType<typeof vi.fn> }
@@ -62,7 +80,7 @@ beforeEach(async () => {
     destroy: vi.fn(),
   }
   vi.mocked(createRenderer).mockReset().mockImplementation(() => renderer as unknown as Renderer)
-  vi.mocked(decodeRaw).mockReset().mockImplementation(async () => image())
+  vi.mocked(decodePhoto).mockReset().mockImplementation(async () => image())
   vi.mocked(exportJpeg).mockReset().mockImplementation(async () => new Blob(['jpeg'], { type: 'image/jpeg' }))
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(contextStub(vi.fn()))
   // The finished JPEG goes to the share sheet, not to a download (jsdom cannot navigate).
@@ -113,7 +131,7 @@ describe('usePhotoSession white balance', () => {
     act(() => session.setWhiteBalance({ temperature: 3000, tint: 0 }))
     const before = lastCamera()
     act(() => session.setWhiteBalance(null))
-    vi.mocked(decodeRaw).mockImplementationOnce(async () => ({ ...image(), neutral: [0.3, 1, 0.9] }))
+    vi.mocked(decodePhoto).mockImplementationOnce(async () => ({ ...image(), neutral: [0.3, 1, 0.9] }))
     renderer.setImage.mockImplementationOnce(() => {
       throw new Error('no memory for the texture')
     })
@@ -145,8 +163,92 @@ describe('usePhotoSession white balance', () => {
   })
 })
 
+describe('usePhotoSession developed photos', () => {
+  it('opens a developed photo with the developed camera, no camera profile and the developed note', async () => {
+    const getCamera = vi.spyOn(db, 'getCamera')
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage())
+    await openPhoto('foto.jpg')
+    expect(getCamera).not.toHaveBeenCalled()
+    expect(lastCamera()).toMatchObject({ developed: true })
+    expect(session.camera).toBe(lastCamera())
+    expect(session.photo).toMatchObject({ source: 'developed', asShot: null, cameraNote: DEVELOPED_NOTE })
+    // The camera of a Display P3 picture is not that of an sRGB one.
+    const p3 = lastCamera() as unknown as { cameraToProPhoto: number[] }
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage({ space: 'srgb' }))
+    await openPhoto('altra.jpg')
+    expect((lastCamera() as unknown as { cameraToProPhoto: number[] }).cameraToProPhoto).not.toEqual(p3.cameraToProPhoto)
+  })
+
+  it('takes sRGB for a developed photo that names no space', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage({ space: null }))
+    await openPhoto('foto.jpg')
+    expect(session.photo?.camera).toMatchObject({ developed: true })
+  })
+
+  it('has no white balance to choose for a developed photo', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage())
+    await openPhoto('foto.jpg')
+    const calls = renderer.setCamera.mock.calls.length
+    act(() => session.setWhiteBalance({ temperature: 3000, tint: 0 }))
+    expect(session.whiteBalance).toBeNull()
+    expect(renderer.setCamera.mock.calls).toHaveLength(calls)
+  })
+
+  it('says that the preview of a DNG is used', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage({ source: 'preview' }))
+    await openPhoto('foto.dng')
+    expect(session.photo).toMatchObject({ source: 'preview', asShot: null, cameraNote: PREVIEW_NOTE })
+    expect(lastCamera()).toMatchObject({ developed: true })
+  })
+
+  it('adds the full-size reduced dimensions to the note of a photo above 60 megapixels', async () => {
+    // Opened at half size of the reduced picture: 2500x1500 on screen, 5000x3000 at full size.
+    vi.mocked(decodePhoto).mockImplementation(async () =>
+      developedImage({ reducedBy: 2, width: 2500, height: 1500, full: { width: 5000, height: 3000 } }),
+    )
+    await openPhoto('grande.jpg')
+    expect(session.photo?.cameraNote).toBe(
+      `${DEVELOPED_NOTE} La foto supera i 60 megapixel: è stata ridotta a 5000x3000.`,
+    )
+  })
+
+  it('does not add the reduced note when the photo was not reduced', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage({ reducedBy: 1 }))
+    await openPhoto('foto.jpg')
+    expect(session.photo?.cameraNote).toBe(DEVELOPED_NOTE)
+  })
+
+  it('lets the decoder choose the source on a first open, and gives a RAW the source raw', async () => {
+    await openPhoto()
+    expect(vi.mocked(decodePhoto).mock.calls[0]).toEqual([expect.any(ArrayBuffer), { half: true, source: undefined }])
+    expect(session.photo?.source).toBe('raw')
+  })
+
+  it('exports from the source on screen and rebuilds the preview from that source', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => developedImage({ source: 'preview' }))
+    await openPhoto('foto.dng')
+    await act(async () => session.exportJpeg(NO_LOOK.recipe, null))
+    expect(vi.mocked(exportJpeg).mock.calls[0][3]).toMatchObject({ source: 'preview' })
+    expect(vi.mocked(decodePhoto)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(decodePhoto).mock.calls[1][1]).toEqual({ half: true, source: 'preview' })
+    expect(session.photo?.cameraNote).toBe(PREVIEW_NOTE)
+    expect(lastCamera()).toMatchObject({ developed: true })
+  })
+
+  it('exports a RAW with the source raw', async () => {
+    await openPhoto()
+    await act(async () => session.exportJpeg(NO_LOOK.recipe, null))
+    expect(vi.mocked(exportJpeg).mock.calls[0][3]).toMatchObject({ source: 'raw' })
+    expect(vi.mocked(decodePhoto).mock.calls[1][1]).toEqual({ half: true, source: 'raw' })
+  })
+})
+
 describe('messageOf', () => {
   it('tells the user to close the other windows when the database upgrade is blocked', () => {
     expect(messageOf(new DatabaseBlocked())).toBe('Chiudi le altre finestre di rawCinema e riapri')
+  })
+
+  it('names a RAW or a JPEG when a file cannot be opened', () => {
+    expect(messageOf(new DecodeError('x'))).toBe('Non riesco ad aprire questo file. Scegli un RAW della fotocamera o una JPEG.')
   })
 })

@@ -522,7 +522,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
           </h1>
         </header>
       )}
-      <input ref={inputRef} type="file" hidden aria-label="File RAW da aprire" onChange={onFile} />
+      <input ref={inputRef} type="file" hidden aria-label="Foto da aprire" onChange={onFile} />
       {/* Mounted, hidden, before the first photo: the session draws the photo on its canvas while opening it.
           aria-busy: the photo does not show the centre frame's look, or the stock on top, yet. */}
       <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={!showsCard || overBusy}>
@@ -544,6 +544,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             notes={notes}
             whiteBalance={session.whiteBalance}
             asShot={photo?.asShot ?? null}
+            developed={photo ? photo.source !== 'raw' : false}
             profiles={bancoMode.profiles}
             onDraft={drafts.set}
             onWhiteBalance={onWhiteBalance}
@@ -569,7 +570,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
                 +
               </span>
               <span className="sala-screen-title">Apri una foto</span>
-              <span className="sala-screen-hint">dalla galleria, in formato ARW</span>
+              <span className="sala-screen-hint">dalla galleria: RAW o JPEG</span>
             </button>
           )}
           {photo ? (

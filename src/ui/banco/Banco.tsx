@@ -32,6 +32,8 @@ export interface BancoProps {
   whiteBalance: WhiteBalance | null
   /** The white balance the camera recorded; null without a camera profile, and then the two sliders are disabled. */
   asShot: WhiteBalance | null
+  /** The photo is a developed picture (a JPEG, or a DNG's preview): its white balance is fixed in the file. */
+  developed: boolean
   /** The film profiles the user has imported, for the Pellicola section. */
   profiles: FilmProfile[]
   onDraft(next: Draft): void
@@ -100,7 +102,12 @@ const TINT: Control = {
   decimals: 0, signed: true, track: 'tint',
 }
 
-function WhiteBalanceRows({ whiteBalance, asShot, onWhiteBalance }: Pick<BancoProps, 'whiteBalance' | 'asShot' | 'onWhiteBalance'>) {
+function WhiteBalanceRows({
+  whiteBalance,
+  asShot,
+  developed,
+  onWhiteBalance,
+}: Pick<BancoProps, 'whiteBalance' | 'asShot' | 'developed' | 'onWhiteBalance'>) {
   const current = whiteBalance ?? asShot
   const currentPosition = current ? toPosition(current.temperature) : TEMPERATURE.neutral
   const asShotPosition = asShot ? toPosition(asShot.temperature) : TEMPERATURE.neutral
@@ -137,12 +144,19 @@ function WhiteBalanceRows({ whiteBalance, asShot, onWhiteBalance }: Pick<BancoPr
         disabled={!asShot}
         onChange={(tint) => current && onWhiteBalance({ temperature: current.temperature, tint })}
       />
-      {!asShot && <p className="banco-hint">Serve il profilo della fotocamera</p>}
+      {!asShot && (
+        <p className="banco-hint">
+          {developed ? 'Il bianco di una foto già sviluppata è deciso nel file' : 'Serve il profilo della fotocamera'}
+        </p>
+      )}
     </div>
   )
 }
 
-type PanelProps = Pick<BancoProps, 'draft' | 'base' | 'profiles' | 'onDraft' | 'whiteBalance' | 'asShot' | 'onWhiteBalance'>
+type PanelProps = Pick<
+  BancoProps,
+  'draft' | 'base' | 'profiles' | 'onDraft' | 'whiteBalance' | 'asShot' | 'developed' | 'onWhiteBalance'
+>
 
 function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
   const list = { draft: p.draft, base: p.base, onDraft: p.onDraft }
@@ -150,7 +164,12 @@ function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
     case 'luce':
       return (
         <>
-          <WhiteBalanceRows whiteBalance={p.whiteBalance} asShot={p.asShot} onWhiteBalance={p.onWhiteBalance} />
+          <WhiteBalanceRows
+            whiteBalance={p.whiteBalance}
+            asShot={p.asShot}
+            developed={p.developed}
+            onWhiteBalance={p.onWhiteBalance}
+          />
           <SliderList groups={controlsOf('luce')} {...list} />
         </>
       )
@@ -189,7 +208,18 @@ function Panel({ section, ...p }: PanelProps & { section: SectionId }) {
   }
 }
 
-export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDraft, onWhiteBalance, onDiscard }: BancoProps) {
+export function Banco({
+  draft,
+  base,
+  notes,
+  whiteBalance,
+  asShot,
+  developed,
+  profiles,
+  onDraft,
+  onWhiteBalance,
+  onDiscard,
+}: BancoProps) {
   const [section, setSection] = useState<SectionId>(rememberedSection)
   const [confirming, setConfirming] = useState(false)
   const tabRefs = useRef(new Map<SectionId, HTMLButtonElement>())
@@ -268,6 +298,7 @@ export function Banco({ draft, base, notes, whiteBalance, asShot, profiles, onDr
           onDraft={onDraft}
           whiteBalance={whiteBalance}
           asShot={asShot}
+          developed={developed}
           onWhiteBalance={onWhiteBalance}
         />
       </div>

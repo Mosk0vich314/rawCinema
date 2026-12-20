@@ -9,7 +9,8 @@ import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
 import { OWN_GROUP, type Look } from '../../domain/look/look'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import { scaleRecipe, stackRecipes } from '../../domain/recipe/variants'
-import { DecodeError, decodeRaw, type RawImage } from '../../engine/decode/decoder'
+import { DecodeError } from '../../engine/decode/decoder'
+import { decodePhoto, type DecodedPhoto } from '../../engine/decode/decodePhoto'
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { ContextLost, createRenderer, RendererUnavailable, type Renderer } from '../../engine/gl/renderer'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
@@ -18,9 +19,9 @@ import { REST_MS, Sala } from './Sala'
 import { snapToMountedFrames } from './strip.testutil'
 import { STRIP_OVER_REST_MS } from './useOver'
 
-vi.mock('../../engine/decode/decoder', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../engine/decode/decoder')>()),
-  decodeRaw: vi.fn(),
+vi.mock('../../engine/decode/decodePhoto', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../engine/decode/decodePhoto')>()),
+  decodePhoto: vi.fn(),
 }))
 vi.mock('../../engine/gl/renderer', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../engine/gl/renderer')>()),
@@ -32,9 +33,10 @@ vi.mock('../../engine/thumb/stripRenderer', async (importOriginal) => ({
   createStripRenderer: vi.fn(),
 }))
 
-const OPEN = 'File RAW da aprire'
+const OPEN = 'Foto da aprire'
 const MISSING = 'Profilo pellicola mancante: il look è reso senza la sua pellicola.'
-const DECODE = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
+const DECODE = 'Non riesco ad aprire questo file. Scegli un RAW della fotocamera o una JPEG.'
+const DEVELOPED_NOTE = 'Foto già sviluppata (JPEG): i look sono pensati per i RAW, qui la resa è indicativa.'
 const WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const MODEL = 'Sony ILCE-6700'
 const NO_CAMERA_AT_ALL = `Manca il profilo Adobe per ${MODEL}: i colori di base sono sbagliati finché non importi il profilo della fotocamera.`
@@ -45,7 +47,7 @@ const REEL_KEY = 'rawcinema.reel'
 const FRAME_WIDTH = 112
 const PITCH = FRAME_WIDTH + 6
 
-const image = (): RawImage => ({
+const image = (): DecodedPhoto => ({
   width: 8,
   height: 6,
   data: new Uint16Array(8 * 6 * 3),
@@ -57,6 +59,8 @@ const image = (): RawImage => ({
   rgbCam: null,
   source: 'raw',
   reducedBy: 1,
+  space: null,
+  full: null,
 })
 
 /** Every look gets its own exposure, so that the recipes of two looks always differ. */
@@ -148,7 +152,7 @@ beforeEach(async () => {
       return renderer as unknown as Renderer
     })
   vi.mocked(createStripRenderer).mockReset().mockImplementation(() => fakeStrip() as unknown as StripRenderer)
-  vi.mocked(decodeRaw).mockReset().mockImplementation(async () => image())
+  vi.mocked(decodePhoto).mockReset().mockImplementation(async () => image())
   vi.mocked(exportJpeg).mockReset().mockImplementation(async () => {
     events.push('export')
     return new Blob(['jpeg'], { type: 'image/jpeg' })
@@ -278,7 +282,7 @@ describe('Sala', () => {
   it('opens a photo at half size and renders its framing', async () => {
     render(<Sala />)
     await openPhoto()
-    expect(decodeRaw).toHaveBeenCalledWith(expect.any(ArrayBuffer), { half: true })
+    expect(decodePhoto).toHaveBeenCalledWith(expect.any(ArrayBuffer), { half: true, source: undefined })
     expect(renderer.setImage).toHaveBeenCalledWith(expect.objectContaining({ width: 8, height: 6 }))
     expect(renderer.render).toHaveBeenLastCalledWith(expect.objectContaining({ x: 1, y: 1, width: 4, height: 3 }))
   })
@@ -295,9 +299,29 @@ describe('Sala', () => {
     expect(screen.queryByText(/Manca il profilo Adobe/)).not.toBeInTheDocument()
   })
 
+  it('opens a developed photo without asking for a camera profile and says on the card that the look is indicative', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => ({
+      ...image(),
+      model: '',
+      source: 'developed',
+      space: 'srgb',
+      full: { width: 8, height: 6 },
+    }))
+    render(<Sala />)
+    await openPhoto('foto.jpg')
+    expect(renderer.setCamera).toHaveBeenLastCalledWith(expect.objectContaining({ developed: true }))
+    expect(within(screen.getByRole('region', { name: 'Scheda del look' })).getByText(DEVELOPED_NOTE)).toBeInTheDocument()
+    expect(screen.queryByText(/Manca il profilo Adobe/)).not.toBeInTheDocument()
+  })
+
+  it('shows the start screen hint for a RAW or a JPEG', () => {
+    render(<Sala />)
+    expect(screen.getByText('dalla galleria: RAW o JPEG')).toBeInTheDocument()
+  })
+
   it("falls back to LibRaw's matrix for the camera when no camera profile is stored, and says the colours are approximate", async () => {
     const rgbCam = [1.7, -0.6, -0.1, -0.2, 1.5, -0.3, 0.05, -0.45, 1.4]
-    vi.mocked(decodeRaw).mockImplementation(async () => ({ ...image(), rgbCam }))
+    vi.mocked(decodePhoto).mockImplementation(async () => ({ ...image(), rgbCam }))
     render(<Sala />)
     await openPhoto()
     expect(renderer.setCamera).toHaveBeenLastCalledWith(expect.objectContaining({ cameraToProPhoto: expect.any(Array), hueSat: new Float32Array(0) }))
@@ -335,7 +359,7 @@ describe('Sala', () => {
   })
 
   it('shows the decoding failure and keeps the open button usable', async () => {
-    vi.mocked(decodeRaw).mockRejectedValueOnce(new DecodeError('not a RAW file LibRaw can decode'))
+    vi.mocked(decodePhoto).mockRejectedValueOnce(new DecodeError('not a RAW file LibRaw can decode'))
     render(<Sala />)
     fireEvent.change(screen.getByLabelText(OPEN), { target: { files: [toFile('foto.jpg', 'jpeg')] } })
     expect(await screen.findByText(DECODE)).toBeInTheDocument()
@@ -617,7 +641,7 @@ describe('Sala', () => {
     expect(files.map((f) => [f.name, f.type])).toEqual([['DSC01985-Titolo Finto.jpg', 'image/jpeg']])
     // The half-size image was released before the export and the preview reopened after it.
     expect(renderer.destroy).toHaveBeenCalled()
-    expect(decodeRaw).toHaveBeenCalledTimes(2)
+    expect(decodePhoto).toHaveBeenCalledTimes(2)
   })
 
   it('starts one export at a time', async () => {
@@ -629,7 +653,7 @@ describe('Sala', () => {
     })
     await screen.findByText('JPEG pronto: DSC01985.jpg')
     expect(exportJpeg).toHaveBeenCalledTimes(1)
-    expect(decodeRaw).toHaveBeenCalledTimes(2)
+    expect(decodePhoto).toHaveBeenCalledTimes(2)
   })
 
   it('says in Italian that the export failed when the graphics context is lost, and reopens the preview', async () => {
@@ -640,7 +664,7 @@ describe('Sala', () => {
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(`Esportazione non riuscita. ${GPU_LOST}`)
     expect(screen.queryByText(/JPEG pronto/)).toBeNull()
-    expect(decodeRaw).toHaveBeenCalledTimes(2)
+    expect(decodePhoto).toHaveBeenCalledTimes(2)
     expect(exportButton()).toBeEnabled()
     // The strip is rebuilt as after a successful export.
     expect(strips).toHaveLength(2)

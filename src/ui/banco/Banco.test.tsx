@@ -49,6 +49,7 @@ function setup(over: Partial<Props> = {}) {
     notes: [],
     whiteBalance: null,
     asShot,
+    developed: false,
     profiles: [{ uuid: 'p', name: 'Pellicola Tre', group: 'Negativi' }],
     onDraft: vi.fn(),
     onWhiteBalance: vi.fn(),
@@ -185,6 +186,14 @@ describe('Banco', () => {
       expect(screen.getByRole('slider', { name: 'Temperatura' })).toBeDisabled()
       expect(screen.getByRole('slider', { name: 'Tinta' })).toBeDisabled()
       expect(screen.getByText('Serve il profilo della fotocamera')).toBeInTheDocument()
+    })
+
+    it('says the white of a developed photo is decided in the file, not that a camera profile is missing', () => {
+      setup({ asShot: null, developed: true })
+      expect(screen.getByRole('slider', { name: 'Temperatura' })).toBeDisabled()
+      expect(screen.getByRole('slider', { name: 'Tinta' })).toBeDisabled()
+      expect(screen.getByText('Il bianco di una foto già sviluppata è deciso nel file')).toBeInTheDocument()
+      expect(screen.queryByText('Serve il profilo della fotocamera')).toBeNull()
     })
 
     it('shows the as-shot kelvin and tint, and no complaint', () => {

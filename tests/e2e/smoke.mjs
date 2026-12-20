@@ -337,7 +337,7 @@ async function main() {
 
       await step('export-first-look', async () => {
         const name = real.sample.split(/[\\/]/).pop()
-        await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+        await page.getByLabel('Foto da aprire').setInputFiles(real.sample)
         const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
         await strip.waitFor({ state: 'visible', timeout: 60_000 })
         const photo = page.getByRole('img', { name: `Foto: ${name}` })
@@ -454,7 +454,7 @@ async function main() {
           ]
           await putLookCopies(page, copies)
           await page.reload()
-          await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+          await page.getByLabel('Foto da aprire').setInputFiles(real.sample)
           await strip.waitFor({ state: 'visible', timeout: 60_000 })
           await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
           await shelfButton.waitFor({ state: 'visible' })
@@ -560,7 +560,7 @@ async function main() {
         try {
           await putLookCopies(page, [{ id: 'e2e-stack-0', title: OVER_STOCK, year: null, group: TEST_FAMILY, values: OVER_VALUES }])
           await page.reload()
-          await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+          await page.getByLabel('Foto da aprire').setInputFiles(real.sample)
           await strip.waitFor({ state: 'visible', timeout: 60_000 })
           await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
           await shelfButton.waitFor({ state: 'visible' })
@@ -665,7 +665,7 @@ async function main() {
         )
         check(added > REST_FRAME, `only ${added} looks stored: the first reel is too short to rest on frame ${REST_FRAME}`)
         await page.reload()
-        await page.getByLabel('File RAW da aprire').setInputFiles(real.sample)
+        await page.getByLabel('Foto da aprire').setInputFiles(real.sample)
         const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
         await strip.waitFor({ state: 'visible', timeout: 60_000 })
         await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })

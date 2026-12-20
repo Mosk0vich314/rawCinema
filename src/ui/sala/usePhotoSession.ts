@@ -8,14 +8,19 @@ import { flushSync } from 'react-dom'
 import { db, DB_BLOCKED_MESSAGE } from '../../data/db'
 import { cameraTransform, whiteBalanceTransform, type CameraTransform } from '../../domain/dcp/cameraTransform'
 import { parseDcp, type DcpProfile } from '../../domain/dcp/parseDcp'
+import { developedCamera } from '../../domain/photo/developed'
 import type { RenderRecipe } from '../../domain/recipe/layer'
-import { decodeRaw, type RawImage } from '../../engine/decode/decoder'
+import type { RawImage } from '../../engine/decode/decoder'
+import { decodePhoto, type DecodedPhoto, type PhotoSource } from '../../engine/decode/decodePhoto'
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { exportFileName } from '../../engine/export/tiles'
 import { createRenderer, type Renderer } from '../../engine/gl/renderer'
 import { libRawCameraTransform } from '../../engine/gl/libRawCamera'
 
-const DECODE_FAILED = 'Non riesco ad aprire questo file. Scegli un file RAW della fotocamera.'
+const DECODE_FAILED = 'Non riesco ad aprire questo file. Scegli un RAW della fotocamera o una JPEG.'
+const DEVELOPED_NOTE = 'Foto già sviluppata (JPEG): i look sono pensati per i RAW, qui la resa è indicativa.'
+const PREVIEW_NOTE =
+  "Questo DNG non si può ancora decodificare: uso l'anteprima JPEG che contiene. I look sono pensati per i RAW, qui la resa è indicativa."
 const NO_WEBGL = 'Questo browser non supporta la grafica necessaria (WebGL2).'
 const GPU_LOST = 'Il browser ha interrotto la grafica (memoria del telefono esaurita?). Chiudi altre app e riprova.'
 
@@ -34,10 +39,15 @@ export interface Photo {
   cameraNote: string | null
   /** The white balance the camera recorded, estimated through the camera profile; null without a camera profile. */
   asShot: WhiteBalance | null
+  /** Where the pixels come from: the export decodes the file again through the same path. */
+  source: PhotoSource
 }
 
 /** What a photo's colour is decided by: the transform as shot, and where it came from. */
 type CameraLookup = Pick<Photo, 'camera' | 'cameraNote' | 'asShot'>
+
+/** A camera lookup with the source it was made for, which is what the photo keeps. */
+type Looked = CameraLookup & Pick<Photo, 'source'>
 
 /** What a white balance needs to be turned into a transform: the camera profile and the as-shot camera. */
 interface WhiteBalanceBasis {
@@ -98,6 +108,19 @@ async function cameraFor(image: RawImage): Promise<CameraLookup & { dcp: DcpProf
   } catch {
     return fallback(`Il profilo Adobe per ${image.model} è illeggibile`)
   }
+}
+
+/**
+ * A developed picture needs no camera profile: its colour space is known, its white balance is decided in the file.
+ * The note says so, and, for a picture reduced to fit the engine, to what size the export will be reduced.
+ */
+function developedLookup(image: DecodedPhoto): CameraLookup {
+  const intro = image.source === 'preview' ? PREVIEW_NOTE : DEVELOPED_NOTE
+  const reduced =
+    image.reducedBy > 1 && image.full
+      ? ` La foto supera i 60 megapixel: è stata ridotta a ${image.full.width}x${image.full.height}.`
+      : ''
+  return { camera: developedCamera(image.space ?? 'srgb'), cameraNote: intro + reduced, asShot: null }
 }
 
 export function messageOf(e: unknown): string {
@@ -161,23 +184,27 @@ export function usePhotoSession(): PhotoSession {
 
   /**
    * Decodes the photo at half size and puts it on screen; the camera transform is looked up unless given (then it is
-   * the one to show, and the camera profile kept for the white balance stays).
+   * the one to show, and the camera profile kept for the white balance stays). source is the open photo's when the
+   * preview is rebuilt, so that it comes from the path the export takes; undefined on a first open.
    */
-  async function loadPreview(bytes: ArrayBuffer, known?: CameraLookup): Promise<CameraLookup> {
+  async function loadPreview(bytes: ArrayBuffer, known?: Looked, source?: PhotoSource): Promise<Looked> {
     let renderer = rendererRef.current
     if (!renderer) {
       renderer = createRenderer(canvasRef.current!)
       renderer.onContextRestored(() => restoredRef.current())
       rendererRef.current = renderer
     }
-    const image = await decodeRaw(bytes.slice(0), { half: true })
-    let camera: CameraLookup
+    const image = await decodePhoto(bytes.slice(0), { half: true, source })
+    let camera: Looked
     let basis = basisRef.current
     if (known) camera = known
-    else {
+    else if (image.source === 'raw') {
       const { dcp, ...looked } = await cameraFor(image)
-      camera = looked
+      camera = { ...looked, source: 'raw' }
       basis = dcp && looked.camera ? { dcp, neutral: image.neutral, asShotCamera: looked.camera } : null
+    } else {
+      camera = { ...developedLookup(image), source: image.source }
+      basis = null
     }
     renderer.setImage(image)
     renderer.setCamera(camera.camera)
@@ -195,10 +222,10 @@ export function usePhotoSession(): PhotoSession {
     setToShare(null)
     try {
       const bytes = await file.arrayBuffer()
-      const camera = await loadPreview(bytes)
+      const looked = await loadPreview(bytes)
       chosenRef.current = null
       setChosen(null)
-      setPhoto({ name: file.name, bytes, ...camera })
+      setPhoto({ name: file.name, bytes, ...looked })
     } catch (e) {
       setError(messageOf(e))
     } finally {
@@ -260,7 +287,10 @@ export function usePhotoSession(): PhotoSession {
         setCanvasKey((k) => k + 1)
       })
       hooks?.beforeDecode?.()
-      const blob = await exportJpeg(photo.bytes, recipe, chosenRef.current?.camera ?? photo.camera, { onProgress: setProgress })
+      const blob = await exportJpeg(photo.bytes, recipe, chosenRef.current?.camera ?? photo.camera, {
+        onProgress: setProgress,
+        source: photo.source,
+      })
       const file = new File([blob], exportFileName(photo.name, lookTitle), { type: 'image/jpeg' })
       setExported(file.name)
       await deliver(file)
@@ -268,7 +298,7 @@ export function usePhotoSession(): PhotoSession {
       setError(`Esportazione non riuscita. ${messageOf(e)}`)
     }
     try {
-      await loadPreview(photo.bytes, { ...photo, camera: chosenRef.current?.camera ?? photo.camera })
+      await loadPreview(photo.bytes, { ...photo, camera: chosenRef.current?.camera ?? photo.camera }, photo.source)
       draw(recipe)
       hooks?.afterRestore?.()
     } catch (e) {
