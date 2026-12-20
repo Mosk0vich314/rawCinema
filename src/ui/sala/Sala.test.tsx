@@ -8,7 +8,7 @@ import { draftOf, editValue } from '../../domain/banco/draft'
 import { buildDcp, profileTags } from '../../domain/dcp/dcp.testutil'
 import { OWN_GROUP, type Look } from '../../domain/look/look'
 import type { RenderRecipe } from '../../domain/recipe/layer'
-import { scaleRecipe } from '../../domain/recipe/variants'
+import { scaleRecipe, stackRecipes } from '../../domain/recipe/variants'
 import { DecodeError, decodeRaw, type RawImage } from '../../engine/decode/decoder'
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { ContextLost, createRenderer, RendererUnavailable, type Renderer } from '../../engine/gl/renderer'
@@ -16,6 +16,7 @@ import { createStripRenderer, type StripRenderer, type StripTimings } from '../.
 import { resetRememberedSection } from '../banco/Banco'
 import { REST_MS, Sala } from './Sala'
 import { snapToMountedFrames } from './strip.testutil'
+import { STRIP_OVER_REST_MS } from './useOver'
 
 vi.mock('../../engine/decode/decoder', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../engine/decode/decoder')>()),
@@ -1575,5 +1576,349 @@ describe('Sala with the shelf', () => {
     await waitApplied()
     expect(labelTitle()).toBe('Mistral 400')
     await waitFor(async () => expect(drawn().at(-1)).toEqual(await recipeOf(mistral)))
+  })
+})
+
+describe('Sala with a stock on top', () => {
+  const chipText = /^sopra: /
+  const chipButton = () => screen.getByRole('button', { name: 'Togli la pellicola sopra' })
+  const overSlider = () => screen.getByRole('slider', { name: 'Intensità pellicola' })
+  const shelfSheet = () => screen.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+  const stackSwitch = () => within(shelfSheet()).getByRole('switch', { name: 'Sopra il look attuale' })
+  const photoImg = () => screen.getByRole('img', { name: /^Foto: / })
+  const card = () => screen.getByRole('region', { name: 'Scheda del look' })
+  const follows = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+
+  /** Opens the shelf, turns the switch on if it is off, and picks the box of this stock. */
+  function stackStock(title: string) {
+    fireEvent.click(shelfButton())
+    if (stackSwitch().getAttribute('aria-checked') !== 'true') fireEvent.click(stackSwitch())
+    fireEvent.click(within(shelfSheet()).getByRole('button', { name: title }))
+  }
+
+  /** Opens a photo with the look in frame 1 on it and puts the stock on top, drawn; the two saved recipes. */
+  async function openWithOver(under: Look, stock: Look) {
+    const base = await openOnLook(under)
+    const top = await recipeOf(stock)
+    stackStock(stock.title)
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 1)))
+    await waitApplied()
+    return { base, top }
+  }
+
+  it('starts with the switch off, and keeps it on after the sheet is closed and opened again', async () => {
+    await db.putLooks(shelfLibrary().all)
+    render(<Sala />)
+    await openPhoto()
+    await screen.findByRole('option', { name: 'Uno' })
+    fireEvent.click(shelfButton())
+    expect(stackSwitch()).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(stackSwitch())
+    expect(stackSwitch()).toHaveAttribute('aria-checked', 'true')
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(shelfButton())
+    expect(stackSwitch()).toHaveAttribute('aria-checked', 'true')
+  })
+
+  it('puts a stock picked with the switch on over the look: the chip above the card, the strip lit, "Intensità pellicola" at 100', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const base = await openOnLook(uno)
+    // The look underneath stays at full strength.
+    const expected = stackRecipes(base, await recipeOf(aurora), 1)
+    fireEvent.change(slider(), { target: { value: '60' } })
+    stackStock('Aurora 200')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(shelfButton()).toHaveFocus()
+    const chip = screen.getByText(chipText)
+    expect(chip).toHaveTextContent('sopra: Aurora 200')
+    expect(follows(chip, card())).toBe(true)
+    expect(cardTitle()).toBe('Uno')
+    expect(screen.queryByRole('region', { name: 'Etichetta della pellicola' })).toBeNull()
+    expect(strip()).not.toHaveClass('sala-strip-dimmed')
+    expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('aria-selected', 'true')
+    expect(overSlider()).toHaveValue('100')
+    expect(screen.queryByRole('slider', { name: 'Intensità' })).toBeNull()
+    await waitFor(() => expect(drawn().at(-1)).toEqual(expected))
+    await waitApplied()
+  })
+
+  it('mixes the stock over the look with Intensità, down to the look alone at 0', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { base, top } = await openWithOver(uno, aurora)
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 0.4)))
+    fireEvent.change(overSlider(), { target: { value: '0' } })
+    await waitFor(() => expect(drawn().at(-1)).toEqual(base))
+  })
+
+  it('keeps the stock on top when the strip moves, and draws the new look under it after the rest', async () => {
+    const { all, uno, due, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { top } = await openWithOver(uno, aurora)
+    const under = await recipeOf(due)
+    centreOn(2)
+    expect(cardTitle()).toBe('Due')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(under, top, 1)))
+    await waitApplied()
+    expect(screen.getByText(chipText)).toHaveTextContent('sopra: Aurora 200')
+    expect(strip()).not.toHaveClass('sala-strip-dimmed')
+  })
+
+  it("takes the stock off with the chip's button: the slider is Intensità again, at 100, on the look alone", async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { base } = await openWithOver(uno, aurora)
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    fireEvent.click(chipButton())
+    expect(screen.queryByText(chipText)).toBeNull()
+    expect(slider()).toHaveValue('100')
+    expect(screen.queryByRole('slider', { name: 'Intensità pellicola' })).toBeNull()
+    await waitFor(() => expect(drawn().at(-1)).toEqual(base))
+    await waitApplied()
+  })
+
+  it('gives the strip renderer the stock at once, Intensità only once it rests, and null when the stock comes off', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { top } = await openWithOver(uno, aurora)
+    const fake = strips[0]
+    await waitFor(() => expect(fake.setOver).toHaveBeenCalledTimes(1))
+    expect(fake.setOver).toHaveBeenLastCalledWith({ recipe: top, amount: 1 })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      fireEvent.change(overSlider(), { target: { value: '70' } })
+      act(() => vi.advanceTimersByTime(STRIP_OVER_REST_MS - 1))
+      fireEvent.change(overSlider(), { target: { value: '40' } })
+      act(() => vi.advanceTimersByTime(STRIP_OVER_REST_MS - 1))
+      expect(fake.setOver).toHaveBeenCalledTimes(1)
+      act(() => vi.advanceTimersByTime(1))
+      expect(fake.setOver).toHaveBeenCalledTimes(2)
+      expect(fake.setOver).toHaveBeenLastCalledWith({ recipe: top, amount: 0.4 })
+    } finally {
+      vi.useRealTimers()
+    }
+    fireEvent.click(chipButton())
+    await waitFor(() => expect(fake.setOver).toHaveBeenLastCalledWith(null))
+    expect(fake.setOver).toHaveBeenCalledTimes(3)
+  })
+
+  it('does nothing, and keeps the sheet open, when the stock already on the photo is picked with the switch on', async () => {
+    const { all, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const saved = await openOnStock(aurora)
+    const before = drawn().length
+    fireEvent.click(shelfButton())
+    fireEvent.click(stackSwitch())
+    fireEvent.click(within(shelfSheet()).getByRole('button', { name: 'Aurora 200' }))
+    await act(async () => {})
+    expect(shelfSheet()).toBeInTheDocument()
+    expect(screen.queryByText(chipText)).toBeNull()
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(labelTitle()).toBe('Aurora 200')
+    expect(slider()).toHaveValue('100')
+    expect(drawn()).toHaveLength(before)
+    expect(drawn().at(-1)).toEqual(saved)
+  })
+
+  it('puts a second stock over a stock that replaced the look: the label stays, the chip above it', async () => {
+    const { all, aurora, mistral } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const first = await openOnStock(aurora)
+    const expected = stackRecipes(first, await recipeOf(mistral), 1)
+    stackStock('Mistral 400')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(labelTitle()).toBe('Aurora 200')
+    const chip = screen.getByText(chipText)
+    expect(chip).toHaveTextContent('sopra: Mistral 400')
+    expect(follows(chip, label())).toBe(true)
+    // The stock that replaced the look still dims the strip, as before.
+    expect(strip()).toHaveClass('sala-strip-dimmed')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(expected))
+    await waitApplied()
+    // Both stocks miss their film profile: the note shows once.
+    expect(within(label()).getAllByText(MISSING)).toHaveLength(1)
+  })
+
+  it('replaces the look and takes the stock on top off when a box is picked with the switch off', async () => {
+    const { all, uno, aurora, mistral } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openWithOver(uno, aurora)
+    const expected = await recipeOf(mistral)
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    fireEvent.click(shelfButton())
+    fireEvent.click(stackSwitch())
+    fireEvent.click(within(shelfSheet()).getByRole('button', { name: 'Mistral 400' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText(chipText)).toBeNull()
+    expect(labelTitle()).toBe('Mistral 400')
+    expect(slider()).toHaveValue('100')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(expected))
+    await waitApplied()
+  })
+
+  it('marks the box of the stock on top as current with the switch on, and the replacing stock with it off', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openWithOver(uno, aurora)
+    fireEvent.click(shelfButton())
+    expect(within(shelfSheet()).getByRole('button', { name: 'Aurora 200' })).toHaveAttribute('aria-current', 'true')
+    expect(within(shelfSheet()).getByRole('button', { name: 'Mistral 400' })).not.toHaveAttribute('aria-current')
+    fireEvent.click(stackSwitch())
+    expect(within(shelfSheet()).getByRole('button', { name: 'Aurora 200' })).not.toHaveAttribute('aria-current')
+  })
+
+  it('exports the look with the stock on top at Intensità, named after both, and the stock alone on "Originale"', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    // jsdom cannot follow the download link of the JPEG.
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<Sala />)
+    const { base, top } = await openWithOver(uno, aurora)
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Uno + Aurora 200.jpg')
+    expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(stackRecipes(base, top, 0.4))
+
+    centreOn(0)
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(NO_LOOK.recipe, top, 0.4)))
+    await waitApplied()
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Aurora 200.jpg')
+    expect(vi.mocked(exportJpeg).mock.calls[1][1]).toEqual(stackRecipes(NO_LOOK.recipe, top, 0.4))
+  })
+
+  it('edits the look under the stock in the banco and saves the look alone, the stock staying on top', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { base, top } = await openWithOver(uno, aurora)
+    await enterBanco()
+    expect(screen.getByRole('heading', { name: 'Uno + Aurora 200' })).toBeInTheDocument()
+    await moveExposure(1.5)
+    const edited = { ...uno, settings: { values: { Exposure2012: 1.5 }, flags: {}, curves: {} } }
+    await waitFor(async () => expect(drawn().at(-1)).toEqual(stackRecipes(await recipeOf(edited), top, 1)))
+    fireEvent.pointerDown(document.querySelector('.sala-canvas')!)
+    expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 1))
+    expect(screen.getByText('Prima')).toBeInTheDocument()
+    fireEvent.pointerUp(document.querySelector('.sala-canvas')!)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    const sheet = screen.getByRole('dialog', { name: 'Salva il look' })
+    expect(within(sheet).getByText('La pellicola sopra non viene salvata nel look.')).toBeInTheDocument()
+    fireEvent.change(within(sheet).getByLabelText('Titolo'), { target: { value: 'Prova' } })
+    fireEvent.click(within(sheet).getByRole('button', { name: 'Salva come nuovo look' }))
+    await screen.findByRole('option', { name: 'Prova' })
+    const stored = (await db.getLooks()).find((l) => l.title === 'Prova')
+    expect(stored).toMatchObject({ profileUuid: null, settings: edited.settings })
+    expect(screen.getByText(chipText)).toHaveTextContent('sopra: Aurora 200')
+    expect(cardTitle()).toBe('Prova')
+    const expected = stackRecipes(await recipeOf(stored!), top, 1)
+    await waitFor(() => expect(drawn().at(-1)).toEqual(expected))
+  })
+
+  it('keeps the stock on top, as stored again, after an import that holds it, and takes it off after one that deleted it', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    const { rerender } = render(<Sala libraryVersion={0} />)
+    const { base } = await openWithOver(uno, aurora)
+    await db.putLook({ ...aurora, title: 'Aurora 250' })
+    rerender(<Sala libraryVersion={1} />)
+    expect(await screen.findByText('sopra: Aurora 250')).toBeInTheDocument()
+
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await db.deleteLook(aurora.id)
+    rerender(<Sala libraryVersion={2} />)
+    await waitFor(() => expect(screen.queryByText(chipText)).toBeNull())
+    expect(slider()).toHaveValue('100')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(base))
+    await waitApplied()
+  })
+
+  it('keeps the stock on top on another photo', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { base, top } = await openWithOver(uno, aurora)
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await openPhoto('DSC02047.ARW')
+    expect(screen.getByText(chipText)).toHaveTextContent('sopra: Aurora 200')
+    expect(overSlider()).toHaveValue('100')
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 1)))
+  })
+
+  it("keeps the look alone on the photo, busy, until the stock's recipe arrives", async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const base = await openOnLook(uno)
+    const top = await recipeOf(aurora)
+    let release: () => void = () => {}
+    vi.spyOn(db, 'getProfile').mockImplementation(() => new Promise<StoredProfile | undefined>((resolve) => (release = () => resolve(undefined))))
+    stackStock('Aurora 200')
+    expect(screen.getByText(chipText)).toHaveTextContent('sopra: Aurora 200')
+    await act(async () => {})
+    expect(photoImg()).toHaveAttribute('aria-busy', 'true')
+    expect(drawn().at(-1)).toEqual(base)
+    await act(async () => release())
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 1)))
+    expect(photoImg()).toHaveAttribute('aria-busy', 'false')
+  })
+
+  it("keeps the stock before on top, busy, until the next stock's recipe arrives, and never tells the strip null between", async () => {
+    const { all, uno, aurora, mistral } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { base, top } = await openWithOver(uno, aurora)
+    const next = await recipeOf(mistral)
+    const fake = strips[0]
+    let release: () => void = () => {}
+    vi.spyOn(db, 'getProfile').mockImplementation(() => new Promise<StoredProfile | undefined>((resolve) => (release = () => resolve(undefined))))
+    stackStock('Mistral 400')
+    expect(screen.getByText(chipText)).toHaveTextContent('sopra: Mistral 400')
+    await act(async () => {})
+    expect(photoImg()).toHaveAttribute('aria-busy', 'true')
+    expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 1))
+    await act(async () => release())
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(base, next, 1)))
+    expect(photoImg()).toHaveAttribute('aria-busy', 'false')
+    expect(fake.setOver).not.toHaveBeenCalledWith(null)
+    expect(fake.setOver).toHaveBeenLastCalledWith({ recipe: next, amount: 1 })
+  })
+
+  it("shows the stock's missing film profile under the card", async () => {
+    const { all, uno } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openOnLook(uno)
+    expect(within(card()).queryByText(MISSING)).toBeNull()
+    stackStock('Aurora 200')
+    expect(await within(card()).findByText(MISSING)).toBeInTheDocument()
+  })
+
+  it('gives the strip renderer made again after an export the stock on top before its reel', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    // jsdom cannot follow the download link of the JPEG.
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<Sala />)
+    const { top } = await openWithOver(uno, aurora)
+    await act(async () => fireEvent.click(exportButton()))
+    await screen.findByText('JPEG pronto: DSC01985-Uno + Aurora 200.jpg')
+    await waitFor(() => expect(strips[1]?.setReel).toHaveBeenCalled())
+    const made = strips[1]
+    expect(made.setOver).toHaveBeenCalledWith({ recipe: top, amount: 1 })
+    expect(made.setOver.mock.invocationCallOrder[0]).toBeLessThan(made.setReel.mock.invocationCallOrder[0])
   })
 })

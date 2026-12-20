@@ -13,7 +13,7 @@ import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import { OWN_GROUP, type Look } from '../../domain/look/look'
 import { frameOfLook, framesOf, reelsOf, startReel } from '../../domain/look/reels'
 import { shelfOf } from '../../domain/look/shelf'
-import { scaleRecipe } from '../../domain/recipe/variants'
+import { scaleRecipe, stackRecipes } from '../../domain/recipe/variants'
 import type { SourceImage } from '../../engine/gl/renderer'
 import { frameSize, reduceFraming } from '../../engine/thumb/reduce'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
@@ -21,6 +21,7 @@ import { Banco, BancoTopBar } from '../banco/Banco'
 import { SaveSheet, type SaveAction } from '../banco/SaveSheet'
 import { FilmStrip } from './FilmStrip'
 import { LookCard } from './LookCard'
+import { OverChip } from './OverChip'
 import { PhotoStage } from './PhotoStage'
 import { Readout } from './Readout'
 import { ReelSheet } from './ReelSheet'
@@ -29,6 +30,7 @@ import { StockLabel } from './StockLabel'
 import { saveFromBanco, useBanco } from './useBanco'
 import { useDrafts } from './useDrafts'
 import { useEditedLook } from './useEditedLook'
+import { useOver } from './useOver'
 import { messageOf, usePhotoSession, type WhiteBalance } from './usePhotoSession'
 import './sala.css'
 
@@ -150,6 +152,15 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const exportingRef = useRef(false)
   /** Context losses of the strip renderers already destroyed (one is made again after each export). */
   const pastLossesRef = useRef(0)
+  /** The stock on top of the look (over), drawn over the photo, the strip frames, "Prima" and the export. */
+  const { stacking, setStacking, over, setOver, top, topId, busy: overBusy, stripOver } = useOver({
+    recipes,
+    intensity,
+    stripRef,
+    onError: (e) => setLookError(messageOf(e)),
+  })
+  const overRef = useRef(over)
+  overRef.current = over
 
   /**
    * Shows the stored looks: the remembered reel (or, with toItsReel, the reel holding lookId) centred on lookId's frame
@@ -157,6 +168,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
    * the photo: if the shelf still holds it, the stock stays on, as stored now, and the centre stays where it was; if it
    * is still stored but no longer on the shelf (its family became a reel), its reel is shown centred on it and it is
    * applied; if it is gone, the centre stays where it was (within the reel's frames) and that frame is applied.
+   * The stock on top becomes its stored copy, or comes off (Intensità back to 100) when it is gone.
    */
   function showLooks(all: Look[], lookId: string | null, options: { toItsReel?: boolean; apply?: boolean } = {}): void {
     const next = reelsOf(all)
@@ -176,6 +188,12 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     setStock(kept)
     if (kept) setApplied(kept)
     else if (options.apply || onStock) setApplied(nextFrames[frame] ?? null)
+    const overId = overRef.current?.id
+    if (overId !== undefined) {
+      const stored = all.find((l) => l.id === overId) ?? null
+      setOver(stored)
+      if (!stored) setIntensity(100)
+    }
   }
 
   useEffect(() => {
@@ -244,6 +262,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         })
       })
       stripRef.current = strip = made
+      const onTop = stripOver()
+      if (onTop) made.setOver(onTop)
     }
     strip.setPhoto(reduced.image, reduced.camera)
     strip.setReel(framesRef.current, centreRef.current, inView())
@@ -313,13 +333,18 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const onStageRef = useRef<{ lookId: string | null; lookRecipe: LookRecipe }>(shown)
   if (ready) onStageRef.current = ready
   const onStage = onStageRef.current
-  // Intensità scales the look in the sala; the banco shows the draft at full strength.
-  const stageRecipe = useMemo(
-    () => (banco ? onStage.lookRecipe.recipe : scaleRecipe(onStage.lookRecipe.recipe, intensity / 100)),
-    [onStage, intensity, banco],
+  // Intensità scales the look in the sala; the banco shows the draft at full strength. With a stock on top, the look
+  // (or the draft) stays at full strength and Intensità mixes the stock over it, in the sala and the banco alike.
+  const stageRecipe = useMemo(() => {
+    const base = onStage.lookRecipe.recipe
+    if (top) return stackRecipes(base, top.recipe, intensity / 100)
+    return banco ? base : scaleRecipe(base, intensity / 100)
+  }, [onStage, top, intensity, banco])
+  /** A press in the banco shows the saved look, under the stock on top at the same amount: what the edits changed. */
+  const savedCompare = useMemo(
+    () => ({ recipe: top ? stackRecipes(shown.lookRecipe.recipe, top.recipe, intensity / 100) : shown.lookRecipe.recipe, label: 'Prima' }),
+    [shown, top, intensity],
   )
-  /** A press in the banco shows the saved look: what the edits changed. */
-  const savedCompare = useMemo(() => ({ recipe: shown.lookRecipe.recipe, label: 'Prima' }), [shown])
   /** The draft the banco edits: the stored one, or a fresh copy of the look until the first change makes it a draft. */
   const freshDraft = useMemo(() => draftOf(applied, new Date().toISOString()), [applied])
   const bancoDraft = appliedDraft ?? freshDraft
@@ -382,13 +407,16 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       try {
         const draft = drafts.drafts.get(applied?.id ?? ORIGINALE)
         const lookRecipe = draft ? await draftRecipes.get(lookOfDraft(draft, applied)) : await recipes.get(applied)
-        recipe = scaleRecipe(lookRecipe.recipe, intensity / 100)
+        const onTop = over ? await recipes.get(over) : null
+        recipe = onTop ? stackRecipes(lookRecipe.recipe, onTop.recipe, intensity / 100) : scaleRecipe(lookRecipe.recipe, intensity / 100)
       } catch (e) {
         setLookError(`Esportazione non riuscita. ${messageOf(e)}`)
         return
       }
+      // With a stock on top the file is named after both, "<photo>-<look> + <stock>"; the stock alone on "Originale".
+      const title = [applied?.title, over?.title].filter((t): t is string => t !== undefined).join(' + ') || null
       // The session draws the preview again itself; the strip comes back once the preview is.
-      await session.exportJpeg(recipe, applied?.title ?? null, { beforeDecode: stopStrip, afterRestore: startStrip })
+      await session.exportJpeg(recipe, title, { beforeDecode: stopStrip, afterRestore: startStrip })
     } finally {
       exportingRef.current = false
     }
@@ -416,11 +444,30 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     setCentre(index)
   }
 
-  /** A box picked on the shelf: the stock goes on the photo at once. */
+  /**
+   * A box picked on the shelf. With the switch on, the stock goes on top of the look at full strength (a stock is not
+   * put on top of itself: the box does nothing); the look, the stock under its label and the strip stay. With it off,
+   * the stock goes on the photo at once instead of the look, and the stock on top comes off.
+   */
   function pickStock(look: Look) {
+    if (stacking) {
+      if (look.id === applied?.id) return
+      setOver(look)
+      setIntensity(100)
+      closeShelf()
+      return
+    }
     setStock(look)
     setApplied(look)
+    takeOverOff()
     closeShelf()
+  }
+
+  /** The stock on top comes off; Intensità goes back to the look, at 100. */
+  function takeOverOff() {
+    if (!over) return
+    setOver(null)
+    setIntensity(100)
   }
 
   function closeShelf() {
@@ -432,7 +479,10 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const cardLookId = cardLook?.id ?? null
   /** The photo shows the card's look, or the stock under its label (its draft, when it has one). */
   const showsCard = ready !== null && ready.lookId === (stock ? stock.id : cardLookId)
-  const notes = [...(showsCard ? ready.lookRecipe.notes : []), ...(photo?.cameraNote ? [photo.cameraNote] : [])]
+  const lookNotes = showsCard ? ready.lookRecipe.notes : []
+  /** The look's notes, then those of the stock on top that the look's do not already say. */
+  const overNotes = top ? top.notes.filter((n) => !lookNotes.includes(n)) : []
+  const notes = [...lookNotes, ...overNotes, ...(photo?.cameraNote ? [photo.cameraNote] : [])]
   const alert = (error ?? lookError) && (
     <p role="alert" className="sala-status sala-alert">
       {error ?? lookError}
@@ -450,7 +500,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   return (
     <div className="sala">
       {banco ? (
-        <BancoTopBar draft={bancoDraft} base={applied} onClose={bancoMode.close} onSave={bancoMode.openSave} />
+        <BancoTopBar draft={bancoDraft} base={applied} over={over?.title ?? null} onClose={bancoMode.close} onSave={bancoMode.openSave} />
       ) : (
         <header className="sala-top">
           {photo ? (
@@ -469,12 +519,12 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       )}
       <input ref={inputRef} type="file" hidden aria-label="File RAW da aprire" onChange={onFile} />
       {/* Mounted, hidden, before the first photo: the session draws the photo on its canvas while opening it.
-          aria-busy: the photo does not show the centre frame's look yet. */}
-      <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={!showsCard}>
+          aria-busy: the photo does not show the centre frame's look, or the stock on top, yet. */}
+      <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={!showsCard || overBusy}>
         <PhotoStage
           session={session}
           recipe={stageRecipe}
-          dipKey={onStage.lookId ?? ''}
+          dipKey={`${onStage.lookId ?? ''}${topId ? ` + ${topId}` : ''}`}
           original={NO_LOOK.recipe}
           compare={banco ? savedCompare : undefined}
           maxHeight={banco ? '40dvh' : undefined}
@@ -498,6 +548,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             <SaveSheet
               draft={bancoDraft}
               base={applied}
+              over={over?.title ?? null}
               onAction={onSaveAction}
               onCard={(card) => drafts.set({ ...bancoDraft, card, updatedAt: new Date().toISOString() })}
               onClose={bancoMode.closeSave}
@@ -559,6 +610,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
               </button>
             )}
             {alert}
+            {photo && over && <OverChip look={over} onRemove={takeOverOff} />}
             {photo && stock ? (
               <StockLabel look={stock} notes={notes} modified={drafts.drafts.has(stock.id)} />
             ) : photo ? (
@@ -581,7 +633,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
           </div>
           {photo && (
             <div className="sala-intensity">
-              <label htmlFor={intensityId}>Intensità</label>
+              <label htmlFor={intensityId}>{over ? 'Intensità pellicola' : 'Intensità'}</label>
               <input id={intensityId} type="range" min={0} max={100} value={intensity} onChange={(e) => setIntensity(Number(e.currentTarget.value))} />
               <output htmlFor={intensityId}>{intensity}</output>
             </div>
@@ -624,9 +676,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       {shelfOpen && (
         <ShelfSheet
           families={shelf}
-          currentId={stock?.id ?? null}
-          stacking={false}
-          onStacking={() => {}}
+          currentId={(stacking ? over?.id : stock?.id) ?? null}
+          stacking={stacking}
+          onStacking={setStacking}
           onPick={pickStock}
           onClose={closeShelf}
         />
