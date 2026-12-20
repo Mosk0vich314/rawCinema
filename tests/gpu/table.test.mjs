@@ -176,3 +176,17 @@ test('keeps the table after the WebGL context is lost and restored', { timeout: 
     assert.deepEqual(after, before)
   })
 })
+
+test('keeps two tables, in their order, after the WebGL context is lost and restored', { timeout: 120000 }, async () => {
+  await withHarness(async (page) => {
+    const { pixels } = await fromSrgb(page, COLOURS)
+    const spec = { camera: 'identity', baseCurve: false, pixels }
+    const oneTable = await page.evaluate(([s]) => window.__harness.renderPatch(s), [{ ...spec, table: { table: table(INVERT_RED), amount: 1 } }])
+    // The same made-up tables as the two-table test above.
+    const withTables = { ...spec, tables: [{ table: table(INVERT_RED), amount: 1 }, { table: table(DESATURATE), amount: 1 }] }
+    const { before, restored, after } = await page.evaluate(([s]) => window.__harness.contextRoundTrip(s), [withTables])
+    assert.ok(maxDiff(before, oneTable) > 8, 'the second table changes the patches')
+    assert.equal(restored, true)
+    assert.deepEqual(after, before)
+  })
+})

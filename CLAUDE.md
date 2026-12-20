@@ -22,10 +22,10 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   and deleted again, leaving no look or draft behind), the shelf (two made-up families written into the app's storage:
   left out of the reel sheet, the sheet with the first family open and the second closed, screenshot `scaffale.png`,
   a stock picked and its label shown, screenshot `scaffale-etichetta.png`, the four buttons of the bottom bar inside
-  the screen without overlapping, a tap on the strip's centre frame bringing the card back, the families deleted again)
-  and a change of reel from far along the strip, and a made-up stock put on top of the look the strip rests on (chip
-  and card, strip not dimmed, photo changed, screenshot `sovrapposta.png`, Intensità pellicola at 0 giving back the
-  look alone, the export named after both, the chip's button taking the stock off); then
+  the screen without overlapping, a tap on the strip's centre frame bringing the card back, the families deleted again),
+  a made-up stock put on top of the look the strip rests on (chip and card, strip not dimmed, photo changed, screenshot
+  `sovrapposta.png`, Intensità pellicola at 0 giving back the look alone, the export named after both, the chip's
+  button taking the stock off) and a change of reel from far along the strip; then
   `tests/e2e/update.mjs`: two builds whose decoder worker differs, served one after the other, check that the open
   app still opens photos after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting
   version only when no photo is open and nothing runs). Neither `test:gpu` nor `e2e`
@@ -40,7 +40,8 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   recipe after the first), `src/engine` (rendering; `decode` LibRaw,
   `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
   lives in `src/engine/tuning.ts`; `thumb` the strip frames: area-averaged reduced copy of the photo, frame order
-  around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context),
+  around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context, whose `setOver` sets the recipe drawn on top of every
+  frame at an amount),
   `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
   sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
   press for the original), `FilmStrip`, `LookCard`, `ReelSheet`, `ShelfSheet` (the film shelf), `StockLabel` (the
@@ -55,9 +56,10 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   `SliderList`, `BandsPanel`, `GradePanel`, `CurvePanel`, `RadioRow` and `FilmPanel` the sections; `SaveSheet`;
   `banco.css`), and in `src/ui/sala` `useDrafts.ts` (drafts in memory, written to IndexedDB shortly after each
   change; a draft holds the settings and also the card text typed in the save sheet, so closing the sheet or leaving
-  the banco keeps it), `useEditedLook.ts` (the recipe of a draft, built at most once per animation frame) and
+  the banco keeps it), `useEditedLook.ts` (the recipe of a draft, built at most once per animation frame),
   `useBanco.ts` (the banco's history entry, save sheet, film profile list, and `saveFromBanco`, the writes of the save
-  sheet's actions). The strip is hidden while the banco is open.
+  sheet's actions) and `useOver.ts` (the stock on top: the shelf's switch, which stock is on top, its saved recipe and
+  the amount it is drawn at, and what the strip renderer is told through `setOver`). The strip is hidden while the banco is open.
 - The sala remembers the last reel shown by name in `localStorage['rawcinema.reel']`; everything else stays in
   IndexedDB, whose schema is at version 2: the `drafts` store (keyed by look id, or `originale` for the frame with no
   look) holds the banco's working copies, so that a page Android discards comes back with them. Another window still
@@ -236,8 +238,10 @@ the suffix " + <stock>", and the save sheet says the stock on top is not saved i
 `docs/superpowers/plans/2026-12-20-sovrapposizione.md`.
 
 Limits: only two levels (a look, or a stock that replaced it, and one stock on top); the combination is not saved as a
-look; exposure is summed, and grain and vignette are combined, over all layers; every render takes about twice the
-passes. Status (2026-12-20): built on branch `sovrapposizione`, not merged, not pushed, not seen on the phone. The
+look; exposure is summed, and grain and vignette are combined, over all layers; the stock's local-contrast controls
+(texture, clarity, dehaze, highlights and shadows) read the blurred luminance maps of the base pass, not the look's
+output, as the two layers of a look already do (`ensureMaps` in `src/engine/gl/renderer.ts` builds one pair of maps
+from the base pass, kept until the base pass changes, and every adjust pass reads that pair); every render takes about twice the passes. Status (2026-12-20): built on branch `sovrapposizione`, not merged, not pushed, not seen on the phone. The
 working ledger is the git-ignored `.superpowers/sdd/2026-12-20-sovrapposizione/`.
 
 ## Open items

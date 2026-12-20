@@ -1,6 +1,6 @@
 # rawCinema — stacking a film stock on a look ("sopra il look attuale")
 
-Date: 2026-12-19. Status: approved by the user on 2026-12-20; not built yet. Follows `2026-12-19-scaffale-design.md`, which named this as
+Date: 2026-12-19. Status: approved by the user on 2026-12-20; built on branch `sovrapposizione` (2026-12-20). Follows `2026-12-19-scaffale-design.md`, which named this as
 the next step.
 
 ## Intent
