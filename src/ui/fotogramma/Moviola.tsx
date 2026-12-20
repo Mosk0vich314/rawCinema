@@ -3,7 +3,7 @@
 // position of the cut, the switches, the sizes, the file's size and "Esporta". Everything comes in by props; every
 // choice goes out through frame.set.
 
-import { useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { useRef, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 import { FRAME_FORMATS, type FrameChoice, type FrameFormat } from '../../domain/frame/frame'
 import type { FrameState } from './useFrame'
 import './fotogramma.css'
@@ -17,7 +17,7 @@ const GATES: Record<FrameFormat, { label: string; ratio: number }> = {
   '4:5': { label: '4:5', ratio: 4 / 5 },
   '1:1': { label: '1:1', ratio: 1 },
 }
-/** The box the outlines fit in, CSS pixels. */
+/** The box the outlines fit in, CSS pixels; every outline is centred in a box of this size, so the names align. */
 const SHAPE_W = 34
 const SHAPE_H = 22
 
@@ -29,11 +29,11 @@ const SIZES: { size: FrameChoice['size']; label: string }[] = [
 
 const CAPTION_HINT = "Senza un look non c'è didascalia."
 
-/** The moviola's top bar: back to the sala and the title. */
-export function MoviolaTopBar({ onClose }: { onClose: () => void }) {
+/** The moviola's top bar: back to the sala (its button reached through backRef) and the title. */
+export function MoviolaTopBar({ onClose, backRef }: { onClose: () => void; backRef?: Ref<HTMLButtonElement> }) {
   return (
     <header className="moviola-top">
-      <button type="button" aria-label="Torna alla sala" onClick={onClose}>
+      <button ref={backRef} type="button" aria-label="Torna alla sala" onClick={onClose}>
         ‹ Sala
       </button>
       <h2 className="moviola-title">Fotogramma</h2>
@@ -99,6 +99,7 @@ function Switch({
   )
 }
 
+/** While busy (an export runs) every control is disabled: the export takes the choice it started with. */
 export function Moviola({
   frame,
   hasCaption,
@@ -137,19 +138,21 @@ export function Moviola({
               role="radio"
               aria-checked={chosen}
               tabIndex={chosen ? 0 : -1}
+              disabled={busy}
               className="moviola-gate"
               ref={gateKeys.ref(format)}
               onClick={() => set({ format })}
               onKeyDown={gateKeys.onKeyDown}
             >
-              <span
-                className="moviola-gate-shape"
-                aria-hidden="true"
-                style={{
-                  width: wide ? SHAPE_W : Math.round(SHAPE_H * ratio),
-                  height: wide ? Math.round(SHAPE_W / ratio) : SHAPE_H,
-                }}
-              />
+              <span className="moviola-gate-box" aria-hidden="true" style={{ width: SHAPE_W, height: SHAPE_H }}>
+                <span
+                  className="moviola-gate-shape"
+                  style={{
+                    width: wide ? SHAPE_W : Math.round(SHAPE_H * ratio),
+                    height: wide ? Math.round(SHAPE_W / ratio) : SHAPE_H,
+                  }}
+                />
+              </span>
               <span className="moviola-gate-name">{label}</span>
             </button>
           )
@@ -165,16 +168,17 @@ export function Moviola({
               min={-100}
               max={100}
               step={1}
+              disabled={busy}
               value={Math.round(choice.offset * 100)}
               onChange={(e) => set({ offset: Number(e.target.value) / 100 })}
             />
           </label>
         )}
-        <Switch label="Bande nere" on={choice.bars} onChange={(bars) => set({ bars })} />
+        <Switch label="Bande nere" on={choice.bars} disabled={busy} onChange={(bars) => set({ bars })} />
         <Switch
           label="Didascalia"
           on={hasCaption && choice.caption}
-          disabled={!hasCaption}
+          disabled={!hasCaption || busy}
           describedBy={hasCaption ? undefined : 'moviola-caption-hint'}
           onChange={(caption) => set({ caption })}
         />
@@ -184,7 +188,12 @@ export function Moviola({
           </p>
         )}
         {hasMoreSensor && (
-          <Switch label="Tutto il sensore" on={choice.fullSensor} onChange={(fullSensor) => set({ fullSensor })} />
+          <Switch
+            label="Tutto il sensore"
+            on={choice.fullSensor}
+            disabled={busy}
+            onChange={(fullSensor) => set({ fullSensor })}
+          />
         )}
         <div className="moviola-sizes" role="radiogroup" aria-label="Dimensione">
           {sizes.map(({ size, label, disabled }) => {
@@ -196,7 +205,7 @@ export function Moviola({
                 role="radio"
                 aria-checked={chosen}
                 tabIndex={chosen ? 0 : -1}
-                disabled={disabled}
+                disabled={disabled || busy}
                 className="moviola-size"
                 ref={sizeKeys.ref(size)}
                 onClick={() => set({ size })}

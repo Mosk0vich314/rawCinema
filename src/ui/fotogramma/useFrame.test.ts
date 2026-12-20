@@ -1,5 +1,5 @@
 import { act, renderHook } from '@testing-library/react'
-import { NEUTRAL_FRAME } from '../../domain/frame/frame'
+import { layoutFrame, NEUTRAL_FRAME } from '../../domain/frame/frame'
 import { FRAME_KEY, readStoredFrame, useFrame } from './useFrame'
 
 /** A half-size preview of a 6240x4168 sensor with a 4:3 camera framing (synthetic numbers, not from a photo). */
@@ -54,7 +54,7 @@ describe('useFrame', () => {
     const { result } = hook()
     expect(result.current.choice).toEqual(NEUTRAL_FRAME)
     expect(result.current.cutAxis).toBeNull()
-    expect(result.current.layout?.source).toEqual(preview.crop)
+    expect(result.current.source).toEqual(preview.crop)
     expect(result.current.fileSize).toEqual({ width: 5504, height: 4128 })
     expect(result.current.hasMoreSensor).toBe(true)
     expect(result.current.disabledSizes).toEqual([])
@@ -68,7 +68,8 @@ describe('useFrame', () => {
 
   it('has no layout and no file size without a preview', () => {
     const { result } = hook(null)
-    expect(result.current.layout).toBeNull()
+    expect(result.current.source).toBeNull()
+    expect(result.current.stage).toBeNull()
     expect(result.current.fileSize).toBeNull()
     expect(result.current.cutAxis).toBeNull()
     expect(result.current.hasMoreSensor).toBe(false)
@@ -79,7 +80,7 @@ describe('useFrame', () => {
     const { result } = hook()
     act(() => result.current.set({ format: '2.39:1' }))
     expect(result.current.cutAxis).toBe('y')
-    expect(result.current.layout?.source.width).toBe(2752)
+    expect(result.current.source?.width).toBe(2752)
     expect(result.current.fileSize?.width).toBe(5504)
     expect(Math.abs(result.current.fileSize!.height - 2303)).toBeLessThanOrEqual(2)
   })
@@ -139,6 +140,36 @@ describe('useFrame', () => {
     expect(view.result.current.choice).toMatchObject({ format: '2.39:1', offset: 0, fullSensor: false })
   })
 
+  it('lays the stage out on the export image, where pixel floors fall as in the file, and draws the preview\'s area', () => {
+    // A small preview: the caption's added band is at its 24 px floor on the preview, not in the file twice as large.
+    const small = { width: 400, height: 300, crop: { left: 0, top: 0, width: 400, height: 300 }, scale: 2 }
+    const choice = { ...NEUTRAL_FRAME, format: '2.39:1' as const, caption: true }
+    localStorage.setItem(FRAME_KEY, JSON.stringify({ format: '2.39:1', bars: false, caption: true, size: 'full' }))
+    const { result } = hook(small)
+    const onPreview = layoutFrame(small, choice, true)
+    const inFile = layoutFrame({ width: 800, height: 600, crop: { left: 0, top: 0, width: 800, height: 600 } }, choice, true)
+    expect(result.current.stage).toEqual(inFile)
+    expect(result.current.fileSize).toEqual(inFile.canvas)
+    expect(result.current.source).toEqual(onPreview.source)
+    const ratio = ({ width, height }: { width: number; height: number }) => width / height
+    expect(Math.abs(ratio(onPreview.canvas) - ratio(inFile.canvas))).toBeGreaterThan(0.05)
+  })
+
+  it('writes the device\'s choice only when a remembered field changes, not for a move of the cut', () => {
+    const { result } = hook()
+    const write = vi.spyOn(Storage.prototype, 'setItem')
+    act(() => result.current.set({ format: '2.39:1' }))
+    expect(write).toHaveBeenCalledTimes(1)
+    act(() => result.current.set({ offset: 0.3 }))
+    act(() => result.current.set({ fullSensor: true }))
+    act(() => result.current.set({ format: '2.39:1' }))
+    act(() => result.current.drag(0, 10, { width: 360, height: 151 }))
+    expect(write).toHaveBeenCalledTimes(1)
+    act(() => result.current.set({ size: 2048 }))
+    expect(write).toHaveBeenCalledTimes(2)
+    write.mockRestore()
+  })
+
   it('stores format, bars, caption and size, never the offset or "Tutto il sensore"', () => {
     const { result } = hook()
     act(() => result.current.set({ format: '2.39:1', bars: true, caption: true, size: 2048, fullSensor: true }))
@@ -155,7 +186,7 @@ describe('useFrame', () => {
     const { result } = hook(preview, false)
     act(() => result.current.set({ caption: true }))
     expect(result.current.choice.caption).toBe(true)
-    expect(result.current.layout?.caption).toBeNull()
+    expect(result.current.stage?.caption).toBeNull()
   })
 
   it('moves the cut with a drag along the cut axis, the picture following the finger', () => {
@@ -163,7 +194,7 @@ describe('useFrame', () => {
     act(() => result.current.set({ format: '2.39:1' }))
     const size = { width: 360, height: 151 }
     // The kept share of the framing's height.
-    const kept = result.current.layout!.source.height / preview.crop.height
+    const kept = result.current.source!.height / preview.crop.height
     act(() => result.current.drag(0, size.height / 10, size))
     expect(result.current.choice.offset).toBeCloseTo(-((2 * kept) / (1 - kept)) / 10, 9)
     act(() => result.current.drag(0, -size.height / 10, size))

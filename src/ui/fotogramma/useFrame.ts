@@ -1,6 +1,6 @@
 // The moviola's choice of shape: what the user picked (format, bars, caption, size remembered on the device; position
-// and "Tutto il sensore" per photo), and what follows from it on the photo on screen: the layout on the preview, the
-// file's estimated size, which axis is cut, and which sizes make sense.
+// and "Tutto il sensore" per photo), and what follows from it on the photo on screen: the area of the preview to draw,
+// the layout of the file (the stage's shape), the file's estimated size, which axis is cut, and which sizes make sense.
 
 import { useCallback, useMemo, useRef, useState } from 'react'
 import {
@@ -32,9 +32,15 @@ export interface FrameImage {
 
 export interface FrameState {
   choice: FrameChoice
-  /** Layout on the preview image; null without a preview. */
-  layout: FrameLayout | null
-  /** The file's size at export, estimated from the preview (exact for a developed photo). */
+  /** The area of the preview image the layout keeps, which the photo draws; null without a preview. */
+  source: Crop | null
+  /**
+   * The layout of the file, computed on the image at export resolution (the preview scaled up, or a developed photo's
+   * full size): the stage takes its canvas, picture and caption, so that pixel floors and the rule on near-equal ratios
+   * fall as they do in the file. Its source is in export pixels; draw source instead. Null without a preview.
+   */
+  stage: FrameLayout | null
+  /** The file's size at export (stage's canvas), estimated from the preview (exact for a developed photo). */
   fileSize: { width: number; height: number } | null
   /** Which axis the format cuts on this photo, or null when nothing is cut. */
   cutAxis: 'x' | 'y' | null
@@ -70,6 +76,10 @@ export function readStoredFrame(): StoredFields {
     size: size === 'full' || size === 3840 || size === 2048 ? size : neutral.size,
   }
 }
+
+/** Whether two choices differ in a field remembered on the device. */
+const storedDiffers = (a: FrameChoice, b: FrameChoice): boolean =>
+  a.format !== b.format || a.bars !== b.bars || a.caption !== b.caption || a.size !== b.size
 
 function storeFrame({ format, bars, caption, size }: FrameChoice): void {
   try {
@@ -109,7 +119,7 @@ function exportImage(image: FrameImage): { width: number; height: number; crop: 
 /**
  * The moviola's choice and what it gives on image (the preview; null while there is none). photoKey names the photo:
  * a new one puts the cut back in the centre and turns "Tutto il sensore" off. The caption choice is kept as stored
- * even when hasCaption is false; the layout then has no caption.
+ * even when hasCaption is false; the stage then has no caption.
  */
 export function useFrame(image: FrameImage | null, hasCaption: boolean, photoKey: unknown): FrameState {
   const [choice, setChoice] = useState<FrameChoice>(() => ({ ...NEUTRAL_FRAME, ...readStoredFrame() }))
@@ -134,15 +144,16 @@ export function useFrame(image: FrameImage | null, hasCaption: boolean, photoKey
   }
 
   const derived = useMemo(() => {
-    if (!image) return { layout: null, fileSize: null, cutAxis: null, hasMoreSensor: false, disabledSizes: [] }
+    if (!image) return { source: null, stage: null, fileSize: null, cutAxis: null, hasMoreSensor: false, disabledSizes: [] }
     const layout = layoutFrame(image, current, hasCaption)
     const full = exportImage(image)
-    const fileSize = layoutFrame(full, current, hasCaption).canvas
+    const stage = layoutFrame(full, current, hasCaption)
     const unreduced = layoutFrame(full, { ...current, size: 'full' }, hasCaption).canvas
     const longEdge = Math.max(unreduced.width, unreduced.height)
     return {
-      layout,
-      fileSize,
+      source: layout.source,
+      stage,
+      fileSize: stage.canvas,
       cutAxis: cutOf(image, current, layout)?.axis ?? null,
       hasMoreSensor: image.crop.width < image.width || image.crop.height < image.height,
       disabledSizes: REDUCED_SIZES.filter((size) => longEdge <= size),
@@ -156,7 +167,8 @@ export function useFrame(image: FrameImage | null, hasCaption: boolean, photoKey
       if (patch.format !== undefined && patch.format !== before.format) next.offset = 0
       next.offset = clampOffset(next.offset)
       apply(next)
-      storeFrame(next)
+      // A slider step changes only the offset: nothing to remember.
+      if (storedDiffers(before, next)) storeFrame(next)
     },
     [apply],
   )

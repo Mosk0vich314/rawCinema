@@ -22,11 +22,15 @@ const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motio
  * recipe is drawn again, without a dip. When the session's WebGL context comes back, what should be on screen is drawn
  * again (compare's recipe while pressed, else recipe), and so it is when the session's camera changes under the same
  * photo (the white balance moved), or the session's area changes (the canvas then takes the area's shape; a dip in
- * progress ends), at most once per animation frame, and at once when the area's shape changes.
+ * progress ends), at most once per animation frame, and at once when the area's shape changes. It is drawn again too,
+ * at most once per animation frame and without a dip, when the canvas's displayed size changes (the session draws at
+ * the canvas's displayed width, and a picture that grows without a new area would keep its smaller drawing).
  * maxHeight (a CSS length, default 50dvh) caps the photo's height.
  * pressDisabled: a press shows nothing. onDrag: each pointer movement after a press, in CSS pixels, with the photo's
  * displayed size, until the pointer is lifted, cancelled or leaves (the pointer is captured, so it leaves only once
- * lifted); the browser then scrolls only across dragAxis (along neither axis without one).
+ * lifted); the browser then scrolls only across dragAxis (along neither axis without one). A press with a mouse button
+ * other than the primary one is ignored, and so is a second pointer while a drag is in progress (a second finger does
+ * not take the drag over).
  */
 export function PhotoStage({
   session,
@@ -70,6 +74,8 @@ export function PhotoStage({
   latestRef.current = { recipe, pressedRecipe }
   const redraw = () => session.draw(pressedRef.current ? latestRef.current.pressedRecipe : latestRef.current.recipe)
   session.onRestored(redraw)
+  const redrawRef = useRef(redraw)
+  redrawRef.current = redraw
   /** The camera, area and preview last seen, and the animation frame of a redraw for a new camera or area (0: none). */
   const seenRef = useRef({ camera: session.camera, area: session.area, preview })
   const redrawFrameRef = useRef(0)
@@ -129,6 +135,15 @@ export function PhotoStage({
     dipRef.current = current
   }
 
+  /** Draws what should be on screen at the next animation frame, once however often it is asked for before. */
+  function redrawSoon(): void {
+    if (redrawFrameRef.current) return
+    redrawFrameRef.current = requestAnimationFrame(() => {
+      redrawFrameRef.current = 0
+      redrawRef.current()
+    })
+  }
+
   useEffect(
     () => () => {
       endDip()
@@ -136,6 +151,25 @@ export function PhotoStage({
     },
     [],
   )
+
+  // The canvas's displayed size changed (the stage's picture grew or shrank, the banco's height, a rotation): the
+  // session draws at the displayed width, so the picture is drawn again at the new one. The first report only gives
+  // the size the canvas was drawn at.
+  useEffect(() => {
+    const canvas = canvasRef.current
+    if (!canvas || typeof ResizeObserver === 'undefined') return
+    let seen: { width: number; height: number } | null = null
+    const observer = new ResizeObserver((entries) => {
+      const box = entries.at(-1)?.contentRect
+      if (!box) return
+      const before = seen
+      seen = { width: box.width, height: box.height }
+      if (before && (before.width !== box.width || before.height !== box.height)) redrawSoon()
+    })
+    observer.observe(canvas)
+    return () => observer.disconnect()
+    // A new canvas (a new key) is observed afresh; redrawSoon reads only refs.
+  }, [canvasKey])
 
   // The same photo under another camera (the white balance moved) or showing another area: what is on screen is drawn
   // again, the comparison too while the photo is pressed. A new photo is drawn by the effect below. A dip in progress
@@ -153,12 +187,8 @@ export function PhotoStage({
       redraw()
       return
     }
-    if (redrawFrameRef.current) return
-    redrawFrameRef.current = requestAnimationFrame(() => {
-      redrawFrameRef.current = 0
-      redraw()
-    })
-    // redraw reads only refs and the session's draw, which reads refs.
+    redrawSoon()
+    // redrawSoon reads only refs and the session's draw, which reads refs.
   }, [session.camera, session.area, preview])
 
   useEffect(() => {
@@ -190,6 +220,9 @@ export function PhotoStage({
   }
 
   function pointerDown(e: PointerEvent<HTMLDivElement>): void {
+    if (e.pointerType === 'mouse' && e.button !== 0) return
+    // A second finger while one drags: the drag stays with the first.
+    if (dragRef.current) return
     if (onDrag) {
       dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
       try {

@@ -242,9 +242,11 @@ describe('PhotoStage in the moviola', () => {
   // jsdom has no PointerEvent: fireEvent would make plain events without coordinates or pointer id.
   class PointerEventStub extends MouseEvent {
     pointerId: number
+    pointerType: string
     constructor(type: string, init: PointerEventInit = {}) {
       super(type, init)
       this.pointerId = init.pointerId ?? 0
+      this.pointerType = init.pointerType ?? ''
     }
   }
   const hadPointerEvent = 'PointerEvent' in window
@@ -281,6 +283,43 @@ describe('PhotoStage in the moviola', () => {
         [-3, 8, size],
       ])
     }
+    rect.mockRestore()
+  })
+
+  it('keeps the drag with the first pointer when a second one comes down', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect)
+    const onDrag = vi.fn()
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} pressDisabled onDrag={onDrag} />)
+    fireEvent.pointerDown(frame(), { pointerId: 1, pointerType: 'touch', clientX: 10, clientY: 20 })
+    fireEvent.pointerDown(frame(), { pointerId: 2, pointerType: 'touch', clientX: 100, clientY: 100 })
+    fireEvent.pointerMove(frame(), { pointerId: 2, pointerType: 'touch', clientX: 110, clientY: 130 })
+    expect(onDrag).not.toHaveBeenCalled()
+    fireEvent.pointerMove(frame(), { pointerId: 1, pointerType: 'touch', clientX: 12, clientY: 26 })
+    expect(onDrag.mock.calls).toEqual([[2, 6, { width: 300, height: 200 }]])
+    // The second finger lifted does not end the first one's drag.
+    fireEvent.pointerUp(frame(), { pointerId: 2, pointerType: 'touch', clientX: 110, clientY: 130 })
+    fireEvent.pointerMove(frame(), { pointerId: 1, pointerType: 'touch', clientX: 12, clientY: 30 })
+    expect(onDrag.mock.calls.at(-1)).toEqual([0, 4, { width: 300, height: 200 }])
+    rect.mockRestore()
+  })
+
+  it('ignores a mouse button other than the primary one, for the drag and for the press', () => {
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect)
+    const onDrag = vi.fn()
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} onDrag={onDrag} />)
+    calls = []
+    for (const button of [1, 2]) {
+      fireEvent.pointerDown(frame(), { pointerId: 1, pointerType: 'mouse', button, clientX: 10, clientY: 20 })
+      fireEvent.pointerMove(frame(), { pointerId: 1, pointerType: 'mouse', button, clientX: 30, clientY: 40 })
+      fireEvent.pointerUp(frame(), { pointerId: 1, pointerType: 'mouse', button, clientX: 30, clientY: 40 })
+    }
+    expect(onDrag).not.toHaveBeenCalled()
+    expect(calls).toEqual([])
+    // The primary button drags.
+    rerender(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} pressDisabled onDrag={onDrag} />)
+    fireEvent.pointerDown(frame(), { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 10, clientY: 20 })
+    fireEvent.pointerMove(frame(), { pointerId: 1, pointerType: 'mouse', button: 0, clientX: 30, clientY: 40 })
+    expect(onDrag).toHaveBeenCalledTimes(1)
     rect.mockRestore()
   })
 
@@ -323,5 +362,80 @@ describe('PhotoStage in the moviola', () => {
     expect(dips()).toHaveLength(0)
     act(() => vi.advanceTimersToNextFrame())
     expect(calls).toEqual(['draw first'])
+  })
+})
+
+describe('PhotoStage when the canvas is resized', () => {
+  /** The observers made, with their callbacks and what they observe. */
+  let observers: { callback: ResizeObserverCallback; targets: Element[]; disconnected: boolean }[]
+
+  beforeEach(() => {
+    observers = []
+    class ResizeObserverStub {
+      private record: { callback: ResizeObserverCallback; targets: Element[]; disconnected: boolean }
+      constructor(callback: ResizeObserverCallback) {
+        this.record = { callback, targets: [], disconnected: false }
+        observers.push(this.record)
+      }
+      observe(target: Element) {
+        this.record.targets.push(target)
+      }
+      unobserve() {}
+      disconnect() {
+        this.record.disconnected = true
+      }
+    }
+    vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  /** Reports a displayed size of the canvas to the live observer of the canvas. */
+  function resize(width: number, height: number) {
+    const live = observers.filter((o) => !o.disconnected && o.targets.includes(session.canvasRef.current!))
+    expect(live).toHaveLength(1)
+    const entry = { target: session.canvasRef.current!, contentRect: { width, height } } as unknown as ResizeObserverEntry
+    act(() => live[0].callback([entry], {} as ResizeObserver))
+  }
+
+  it('draws again once per animation frame, without a dip, when the displayed size changes', () => {
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    calls = []
+    // The first report is the size the canvas was drawn at.
+    resize(300, 225)
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual([])
+    resize(400, 300)
+    resize(412, 309)
+    expect(calls).toEqual([])
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual(['draw first'])
+    expect(dips()).toHaveLength(0)
+    // The same size again draws nothing.
+    resize(412, 309)
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual(['draw first'])
+  })
+
+  it('draws the comparison again while the photo is pressed', () => {
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    resize(300, 225)
+    fireEvent.pointerDown(session.canvasRef.current!)
+    calls = []
+    resize(400, 300)
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual(['draw original'])
+  })
+
+  it('observes a new canvas afresh and stops observing when unmounted', () => {
+    const { rerender, unmount } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    const firstObserver = observers[0]
+    rerender(<PhotoStage session={{ ...session, canvasKey: 1 }} recipe={first} dipKey={key(first)} original={original} />)
+    expect(firstObserver.disconnected).toBe(true)
+    expect(observers.at(-1)!.targets).toEqual([session.canvasRef.current])
+    unmount()
+    expect(observers.every((o) => o.disconnected)).toBe(true)
   })
 })

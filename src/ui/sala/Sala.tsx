@@ -371,7 +371,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const exportTitle = [applied?.title, over?.title].filter((t): t is string => t !== undefined).join(' + ') || null
   /** The moviola's caption: that title with the year of the look on the photo (none when a stock alone gives it). */
   const caption = captionText(exportTitle, applied?.year ?? null)
-  const hasCaption = exportTitle !== null
+  /** A title of spaces alone gives no caption: the switch follows the caption itself. */
+  const hasCaption = caption !== null
   /** The preview as the moviola reads it, one object per preview. */
   const previewFrame = useMemo<FrameImage | null>(
     () =>
@@ -389,7 +390,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   if (previewFrame) heldFrameRef.current = previewFrame
   const frame = useFrame(previewFrame ?? (busy === 'export' ? heldFrameRef.current : null), hasCaption, photo)
   /** The area the moviola keeps, which the photo shows while it is open. */
-  const frameSource = moviola ? (frame.layout?.source ?? null) : null
+  const frameSource = moviola ? frame.source : null
   // Before the browser paints: the stage has just taken the new shape, and the photo must fill it in the same frame.
   useLayoutEffect(() => {
     if (!frameSource) return
@@ -398,6 +399,17 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     if (!same) session.setArea(frameSource)
     // session.area and preview are read for the comparison only: a new one comes with a new layout.
   }, [frameSource])
+
+  // The focus goes to the moviola's "‹ Sala" when it opens, and back to the bottom bar's "Esporta" when it closes.
+  const moviolaBackRef = useRef<HTMLButtonElement>(null)
+  const exportBarRef = useRef<HTMLButtonElement>(null)
+  const moviolaSeenRef = useRef(moviola)
+  useEffect(() => {
+    if (moviolaSeenRef.current === moviola) return
+    moviolaSeenRef.current = moviola
+    const target = moviola ? moviolaBackRef.current : exportBarRef.current
+    target?.focus()
+  }, [moviola])
 
   // Another photo closes the moviola; the session has already put the new photo on its own framing.
   useEffect(() => {
@@ -599,7 +611,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   return (
     <div className="sala">
       {moviola ? (
-        <MoviolaTopBar onClose={moviolaMode.close} />
+        <MoviolaTopBar backRef={moviolaBackRef} onClose={moviolaMode.close} />
       ) : banco ? (
         <BancoTopBar draft={bancoDraft} base={applied} over={over?.title ?? null} onClose={bancoMode.close} onSave={bancoMode.openSave} />
       ) : (
@@ -622,8 +634,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       {/* Mounted, hidden, before the first photo: the session draws the photo on its canvas while opening it.
           aria-busy: the photo does not show the centre frame's look, or the stock on top, yet. */}
       <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={!showsCard || overBusy}>
-        {/* In the moviola the photo shows the kept area on a stage of the file's shape; elsewhere it is no box. */}
-        <FrameStage layout={moviola ? frame.layout : null} caption={caption} maxHeight={MOVIOLA_PHOTO_MAX}>
+        {/* In the moviola the photo shows the kept area on a stage of the file's shape (laid out on the export image),
+            and dragging it moves the cut, except while an export runs; elsewhere the stage is no box. */}
+        <FrameStage layout={moviola ? frame.stage : null} caption={caption} maxHeight={MOVIOLA_PHOTO_MAX}>
           <PhotoStage
             session={session}
             recipe={stageRecipe}
@@ -632,7 +645,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
             compare={banco ? savedCompare : undefined}
             maxHeight={banco ? '40dvh' : moviola ? MOVIOLA_PHOTO_MAX : undefined}
             pressDisabled={moviola}
-            onDrag={moviola && frame.cutAxis ? frame.drag : undefined}
+            onDrag={moviola && frame.cutAxis && busy === null ? frame.drag : undefined}
             dragAxis={moviola ? (frame.cutAxis ?? undefined) : undefined}
           />
         </FrameStage>
@@ -754,7 +767,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
                 <button type="button" disabled={busy !== null || !drafts.loaded} onClick={enterBanco}>
                   Banco
                 </button>
-                <button type="button" disabled={busy !== null} onClick={enterMoviola}>
+                <button ref={exportBarRef} type="button" disabled={busy !== null} onClick={enterMoviola}>
                   Esporta
                 </button>
               </>

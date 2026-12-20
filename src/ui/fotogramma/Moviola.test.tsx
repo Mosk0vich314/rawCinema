@@ -7,7 +7,8 @@ function frameState(fields: Partial<Omit<FrameState, 'choice'>> & { choice?: Par
   const { choice, ...rest } = fields
   return {
     choice: { ...NEUTRAL_FRAME, ...choice },
-    layout: null,
+    source: null,
+    stage: null,
     fileSize: { width: 5504, height: 4128 },
     cutAxis: null,
     hasMoreSensor: true,
@@ -39,6 +40,12 @@ describe('MoviolaTopBar', () => {
     expect(back.textContent).toBe('‹ Sala')
     fireEvent.click(back)
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('hands its back button to backRef', () => {
+    const backRef = { current: null as HTMLButtonElement | null }
+    render(<MoviolaTopBar onClose={vi.fn()} backRef={backRef} />)
+    expect(backRef.current).toBe(screen.getByRole('button', { name: 'Torna alla sala' }))
   })
 })
 
@@ -139,8 +146,31 @@ describe('Moviola', () => {
     expect(screen.getByText('JPEG pronto: prova.jpg')).toBeInTheDocument()
   })
 
-  it('disables "Esporta" while busy', () => {
-    setup({ busy: true })
+  it('disables every control while busy: gates, position, switches, sizes and "Esporta"', () => {
+    setup({ busy: true, frame: frameState({ cutAxis: 'y', choice: { format: '2.39:1' } }) })
     expect(screen.getByRole('button', { name: 'Esporta' })).toBeDisabled()
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeDisabled()
+    for (const toggle of screen.getAllByRole('switch')) expect(toggle).toBeDisabled()
+    expect(screen.getAllByRole('switch')).toHaveLength(3)
+    expect(screen.getByRole('slider', { name: 'Posizione del taglio' })).toBeDisabled()
+  })
+
+  it('enables the controls again once not busy', () => {
+    setup({ frame: frameState({ cutAxis: 'y', choice: { format: '2.39:1' } }) })
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeEnabled()
+    for (const toggle of screen.getAllByRole('switch')) expect(toggle).toBeEnabled()
+    expect(screen.getByRole('slider', { name: 'Posizione del taglio' })).toBeEnabled()
+  })
+
+  it('centres every gate\'s outline in a box of the same size, so that the names align', () => {
+    setup()
+    const boxes = [...document.querySelectorAll<HTMLElement>('.moviola-gate-box')]
+    expect(boxes).toHaveLength(6)
+    for (const box of boxes) {
+      expect([box.style.width, box.style.height]).toEqual([boxes[0].style.width, boxes[0].style.height])
+      const shape = box.querySelector<HTMLElement>('.moviola-gate-shape')!
+      expect(parseFloat(shape.style.width)).toBeLessThanOrEqual(parseFloat(box.style.width))
+      expect(parseFloat(shape.style.height)).toBeLessThanOrEqual(parseFloat(box.style.height))
+    }
   })
 })

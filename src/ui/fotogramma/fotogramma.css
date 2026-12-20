@@ -115,6 +115,15 @@
   white-space: nowrap;
 }
 
+/* The outlines have different heights: each is centred in a box of the largest outline's size (set by Moviola.tsx),
+   so that the names below sit on one line. */
+.moviola-gate-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
 .moviola-gate-shape {
   display: block;
   box-sizing: border-box;

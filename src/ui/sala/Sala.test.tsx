@@ -2212,6 +2212,77 @@ describe('Sala with the moviola', () => {
     expect(aspectOnScreen()).toBeCloseTo(4 / 3, 6)
   })
 
+  it('takes the caption switch from the caption: a title of spaces alone gives none', async () => {
+    await db.putLooks([look('a', '   ', 1970)])
+    render(<Sala />)
+    await openPhoto()
+    await waitFor(() => expect(within(strip()).getAllByRole('option')).toHaveLength(2))
+    centreOn(1)
+    await waitApplied()
+    await openMoviola()
+    expect(captionSwitch()).toBeDisabled()
+    expect(captionSwitch()).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByText("Senza un look non c'è didascalia.")).toBeInTheDocument()
+  })
+
+  it('focuses "‹ Sala" when the moviola opens and the bottom bar\'s "Esporta" when it closes', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Torna alla sala' })))
+    await closeMoviola()
+    await waitFor(() => expect(document.activeElement).toBe(exportButton()))
+    await openMoviola()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Torna alla sala' })))
+    act(() => history.back())
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    await waitFor(() => expect(document.activeElement).toBe(exportButton()))
+  })
+
+  it('holds every control and the drag of the photo while an export runs', async () => {
+    // jsdom has no PointerEvent: fireEvent would make plain events without coordinates or pointer id.
+    class PointerEventStub extends MouseEvent {
+      pointerId: number
+      constructor(type: string, init: PointerEventInit = {}) {
+        super(type, init)
+        this.pointerId = init.pointerId ?? 0
+      }
+    }
+    vi.stubGlobal('PointerEvent', PointerEventStub)
+    let finish: (blob: Blob) => void = () => {}
+    vi.mocked(exportJpeg).mockImplementation(() => new Promise<Blob>((resolve) => (finish = resolve)))
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    fireEvent.click(gate('2.39'))
+    const position = () => screen.getByRole('slider', { name: 'Posizione del taglio' })
+    const photoFrame = () => document.querySelector<HTMLElement>('.sala-frame')!
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 400, height: 167 } as DOMRect)
+    /** Drags the photo down by dy CSS pixels. */
+    const dragDown = (dy: number) => {
+      fireEvent.pointerDown(photoFrame(), { pointerId: 1, clientX: 50, clientY: 20 })
+      fireEvent.pointerMove(photoFrame(), { pointerId: 1, clientX: 50, clientY: 20 + dy })
+      fireEvent.pointerUp(photoFrame(), { pointerId: 1, clientX: 50, clientY: 20 + dy })
+    }
+    dragDown(10)
+    const moved = Number((position() as HTMLInputElement).value)
+    expect(moved).toBeLessThan(0)
+
+    await exportPhoto()
+    await waitFor(() => expect(exportJpeg).toHaveBeenCalled())
+    dragDown(10)
+    expect(Number((position() as HTMLInputElement).value)).toBe(moved)
+    expect(position()).toBeDisabled()
+    for (const radio of screen.getAllByRole('radio')) expect(radio).toBeDisabled()
+    for (const toggle of screen.getAllByRole('switch')) expect(toggle).toBeDisabled()
+
+    await act(async () => finish(new Blob(['jpeg'], { type: 'image/jpeg' })))
+    await screen.findByText('JPEG pronto: DSC01985 2.39.jpg')
+    expect(gate('2.39')).toBeEnabled()
+    dragDown(10)
+    expect(Number((position() as HTMLInputElement).value)).toBeLessThan(moved)
+  })
+
   it('opens on the choice stored on the device, and on the last choice when opened again', async () => {
     localStorage.setItem(FRAME_KEY, JSON.stringify({ format: '2.39:1', bars: true, caption: false, size: 'full' }))
     render(<Sala />)
