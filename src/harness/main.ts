@@ -21,7 +21,7 @@ import { developedCamera, type DevelopedSpace } from '../domain/photo/developed'
 import type { FrameChoice } from '../domain/frame/frame'
 import { DISPLAY_P3_TO_PCS } from '../engine/gl/colorSpace'
 import { baseCurve } from '../engine/baseCurve'
-import { areaResample, frameSize, reduceFraming } from '../engine/thumb/reduce'
+import { areaResample, frameSize, reduceFraming, reduceImage } from '../engine/thumb/reduce'
 import { createStripRenderer, type StripTimings } from '../engine/thumb/stripRenderer'
 import { EXPORT_TILE, exportJpeg } from '../engine/export/exportJpeg'
 import { createRenderer, PROPHOTO_TO_SRGB, type Renderer } from '../engine/gl/renderer'
@@ -305,16 +305,24 @@ function triples(rgba: Uint8Array): number[][] {
 
 let patchRenderer: Renderer | null = null
 
-/** The synthetic JPEGs of exportShaped by size, so that every export of one size reads the same bytes. */
-const gradientJpegs = new Map<string, Promise<ArrayBuffer>>()
+/** The synthetic JPEGs of exportShaped by size and pattern, so that every export of one kind reads the same bytes. */
+const syntheticJpegs = new Map<string, Promise<ArrayBuffer>>()
 
 /**
- * A width x height JPEG (quality 1) for the shaped exports: a smooth gradient along both axes (red grows across, green
- * down, blue stays) with three flat coloured blocks, clear of the image's middle column and of its edges.
+ * The pictures exportShaped can export:
+ * - gradient: a smooth gradient along both axes (red grows across, green down, blue stays) with three flat coloured
+ *   blocks, clear of the image's middle column and of its edges;
+ * - grey: a flat mid grey;
+ * - stripes: sharp grey diagonal stripes, 25 and 230, 4 pixels wide, so that every tile border cuts through edges;
+ * - checker: a grey gradient across (80 to 180) with a one-pixel checker of plus and minus 16 levels on it, the fine
+ *   detail that a reduction must average and that sampling without a filter turns into moire.
  */
-function gradientJpeg(width: number, height: number): Promise<ArrayBuffer> {
-  const key = `${width}x${height}`
-  let bytes = gradientJpegs.get(key)
+export type ExportPattern = 'gradient' | 'grey' | 'stripes' | 'checker'
+
+/** A width x height JPEG (quality 1) of the pattern, for the shaped exports. */
+function syntheticJpeg(width: number, height: number, pattern: ExportPattern): Promise<ArrayBuffer> {
+  const key = `${width}x${height} ${pattern}`
+  let bytes = syntheticJpegs.get(key)
   if (!bytes) {
     bytes = (async () => {
       const blocks = [
@@ -322,12 +330,19 @@ function gradientJpeg(width: number, height: number): Promise<ArrayBuffer> {
         { x: 0.3, y: 0.55, w: 0.08, h: 0.2, colour: [50, 170, 80] },
         { x: 0.66, y: 0.35, w: 0.1, h: 0.3, colour: [60, 80, 200] },
       ].map((b) => ({ ...b, x: b.x * width, y: b.y * height, w: b.w * width, h: b.h * height }))
+      const across = (x: number) => x / Math.max(1, width - 1)
+      const colourAt = (x: number, y: number): number[] => {
+        if (pattern === 'grey') return [128, 128, 128]
+        if (pattern === 'stripes') return Array(3).fill(Math.floor((x + y) / 4) % 2 ? 230 : 25)
+        if (pattern === 'checker') return Array(3).fill(Math.round(80 + 100 * across(x)) + ((x + y) % 2 ? 16 : -16))
+        const block = blocks.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
+        return block?.colour ?? [60 + 140 * across(x), 60 + (140 * y) / (height - 1), 110]
+      }
       const rgba = new Uint8ClampedArray(width * height * 4)
       for (let y = 0; y < height; y++) {
         for (let x = 0; x < width; x++) {
           const i = (y * width + x) * 4
-          const block = blocks.find((b) => x >= b.x && x < b.x + b.w && y >= b.y && y < b.y + b.h)
-          const [r, g, b] = block?.colour ?? [60 + (140 * x) / (width - 1), 60 + (140 * y) / (height - 1), 110]
+          const [r, g, b] = colourAt(x, y)
           rgba[i] = r
           rgba[i + 1] = g
           rgba[i + 2] = b
@@ -340,8 +355,8 @@ function gradientJpeg(width: number, height: number): Promise<ArrayBuffer> {
       context.putImageData(new ImageData(rgba, width, height), 0, 0)
       return (await canvas.convertToBlob({ type: 'image/jpeg', quality: 1 })).arrayBuffer()
     })()
-    gradientJpegs.set(key, bytes)
-    bytes.catch(() => gradientJpegs.delete(key))
+    syntheticJpegs.set(key, bytes)
+    bytes.catch(() => syntheticJpegs.delete(key))
   }
   return bytes
 }
@@ -831,9 +846,9 @@ const harness = {
   },
 
   /**
-   * Exports a synthetic width x height JPEG (see gradientJpeg; its framing is the whole picture) through exportJpeg
-   * with the frame and caption given (no frame: the call the app made before frames) and the recipe (no look by
-   * default), and returns the exported JPEG decoded, as a PNG (base64).
+   * Exports a synthetic width x height JPEG (see syntheticJpeg, gradient by default; its framing is the whole picture)
+   * through exportJpeg with the frame and caption given (no frame: the call the app made before frames) and the recipe
+   * (no look by default), and returns the exported JPEG decoded, as a PNG (base64).
    */
   async exportShaped(spec: {
     width: number
@@ -841,8 +856,9 @@ const harness = {
     frame?: FrameChoice
     caption?: string | null
     recipe?: RecipeSpec
+    pattern?: ExportPattern
   }): Promise<{ width: number; height: number; png: string }> {
-    const bytes = await gradientJpeg(spec.width, spec.height)
+    const bytes = await syntheticJpeg(spec.width, spec.height, spec.pattern ?? 'gradient')
     const recipe = spec.recipe ? recipeOf(spec.recipe) : buildRecipe(null, null).recipe
     // The camera of a developed picture is built for the colour space the browser decodes it to.
     const { space } = await decodePhoto(bytes, { half: true, source: 'developed' })
@@ -855,6 +871,33 @@ const harness = {
     const exported = await readImageBlob(await exportJpeg(bytes, recipe, camera, options))
     const png = await toPngBase64(new Uint8Array(exported.rgba.buffer as ArrayBuffer), exported.width, exported.height)
     return { width: exported.width, height: exported.height, png }
+  },
+
+  /**
+   * Times reduceImage on a width x height image of noise reduced to w x h: the whole time, the longest stretch it ran
+   * without letting the page repaint, and how often it paused.
+   */
+  async timeReduce(spec: { width: number; height: number; w: number; h: number }): Promise<{ ms: number; longestMs: number; pauses: number }> {
+    const data = new Uint16Array(spec.width * spec.height * 3)
+    let state = 1
+    for (let i = 0; i < data.length; i++) data[i] = (state = (state * 1103515245 + 12345) >>> 0) >>> 16
+    let pauses = 0
+    let longestMs = 0
+    const start = performance.now()
+    let resumed = start
+    const pause = () =>
+      new Promise<void>((resolve) => {
+        longestMs = Math.max(longestMs, performance.now() - resumed)
+        pauses++
+        setTimeout(() => {
+          resumed = performance.now()
+          resolve()
+        }, 0)
+      })
+    await reduceImage(data, spec.width, spec.height, spec.w, spec.h, pause)
+    const end = performance.now()
+    longestMs = Math.max(longestMs, end - resumed)
+    return { ms: end - start, longestMs, pauses }
   },
 
   /**

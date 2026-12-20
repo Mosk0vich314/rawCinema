@@ -104,6 +104,56 @@ function brightIn(img, y0, y1, threshold) {
   return { max, count, minX, maxX }
 }
 
+/** The recipe of the tests that look for seams and shifts: a vignette, one local-contrast control, no grain. */
+const LOOK = { layers: [{ clarity: 0.5, vignette: { amount: -0.8 } }] }
+
+/** sRGB encoding (0 to 255) to linear light and back. */
+const toLinear = (v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+const toEncoded = (l) => 255 * (l <= 0.0031308 ? 12.92 * l : 1.055 * l ** (1 / 2.4) - 0.055)
+
+/** For each of m outputs over n inputs: the inputs it covers and their weights, summing to 1 (an area average). */
+function areaWeights(n, m) {
+  const scale = n / m
+  return Array.from({ length: m }, (_, i) => {
+    const from = i * scale
+    const to = (i + 1) * scale
+    const list = []
+    for (let s = Math.floor(from); s < Math.min(n, Math.ceil(to)); s++) list.push([s, (Math.min(to, s + 1) - Math.max(from, s)) / scale])
+    return list
+  })
+}
+
+/** The whole image area-averaged in linear light to w x h, as an image of the same shape as decodePng's. */
+function areaAverage(img, w, h) {
+  const wx = areaWeights(img.width, w)
+  const wy = areaWeights(img.height, h)
+  const linear = Float64Array.from(img.rgba, (v, i) => (i % 4 === 3 ? 0 : toLinear(v)))
+  const rows = new Float64Array(img.height * w * 3)
+  for (let y = 0; y < img.height; y++)
+    for (let x = 0; x < w; x++)
+      for (const [s, k] of wx[x]) for (let c = 0; c < 3; c++) rows[(y * w + x) * 3 + c] += k * linear[(y * img.width + s) * 4 + c]
+  const rgba = new Uint8Array(w * h * 4)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      for (let c = 0; c < 3; c++) {
+        let sum = 0
+        for (const [s, k] of wy[y]) sum += k * rows[(s * w + x) * 3 + c]
+        rgba[(y * w + x) * 4 + c] = Math.round(toEncoded(sum))
+      }
+      rgba[(y * w + x) * 4 + 3] = 255
+    }
+  return { width: w, height: h, rgba }
+}
+
+/** Mean of channel 1 over each row. */
+function rowMeans(img) {
+  return Array.from({ length: img.height }, (_, y) => {
+    let sum = 0
+    for (let x = 0; x < img.width; x++) sum += at(img, x, y, 1)
+    return sum / img.width
+  })
+}
+
 test('the neutral frame exports pixel for pixel what the export without a frame gives', { timeout: 300000 }, async () => {
   // 2600 x 1800: two columns of tiles.
   await withHarness(async (page) => {
@@ -120,7 +170,8 @@ test('the neutral frame exports pixel for pixel what the export without a frame 
 // where the plain export's blocks lie: the comparison measures the export, not the encoder. One encoder effect
 // remains: the JPEG keeps colour at half resolution and the browser's decoder blends each row's colour with the
 // neighbouring row's, so the bar row next to the picture takes a tint of the picture's colour (up to 18 levels with
-// this picture) and the picture row next to the bar a tint of black. Those two rows on each edge (EDGE) are left out.
+// this picture) and the picture row next to the bar a tint of black. Starting the picture on an even row (272 is) does
+// not prevent it: the blend crosses the edge of the colour samples too. Those two rows on each edge (EDGE) are left out.
 const [W, H, PIC_TOP, PIC_BOTTOM] = [1568, 1200, 272, 928]
 const EDGE = 1
 
@@ -186,14 +237,114 @@ test('the caption is drawn in the lower bar, inside the central 90 %, and not at
       const img = await exportShaped(page, { width: W, height: H, frame, caption })
       assert.deepEqual([img.width, img.height], [W, H])
       const text = brightIn(img, PIC_BOTTOM + EDGE, H, 100)
-      console.log(`caption of ${caption.length} characters: ${text.count} bright pixels from x ${text.minX} to ${text.maxX}`)
+      console.log(`caption of ${caption.length} characters: ${text.count} bright pixels from x ${text.minX} to ${text.maxX}, centre ${(text.minX + text.maxX) / 2} of ${W / 2}`)
       assert.ok(text.count > 0, `no caption in the lower bar for ${caption.length} characters`)
       assert.ok(text.minX >= 0.05 * W && text.maxX < 0.95 * W, `${caption.length} characters: caption spans x ${text.minX} to ${text.maxX}`)
+      // The ink is centred: the space the browser adds after the last letter must not push the text to the left.
+      const centre = (text.minX + text.maxX) / 2
+      assert.ok(Math.abs(centre - W / 2) <= 0.01 * W, `${caption.length} characters: the ink's centre is at x ${centre}, not ${W / 2}`)
       assert.ok(brightIn(img, 0, PIC_TOP - EDGE, 2).max <= 2, 'the upper bar is not black')
     }
     const none = await exportShaped(page, { width: W, height: H, frame, caption: null })
     assert.deepEqual([none.width, none.height], [W, H])
     const bar = brightIn(none, PIC_BOTTOM + EDGE, H, 2)
     assert.ok(bar.max <= 2, `the lower bar without a caption holds a value of ${bar.max}`)
+  })
+})
+
+test('tiles of a shaped export meet without a seam or a shift: a 1:1 cut matches the plain export pixel for pixel', { timeout: 600000 }, async () => {
+  // 5000 x 2600 of sharp diagonal stripes through clarity (no vignette: the plain export's is centred on the whole
+  // picture, the cut's on the cut; see the next test). The 1:1 cut is 2600 x 2600 from column 1200, so its tile border
+  // at its own x = 2048 (column 3248 of the picture) lies inside a tile of the plain export, and the plain export's
+  // border at column 2048 inside a tile of the cut: a seam or a tile drawn one pixel off on either side shows. 1200 is
+  // a multiple of 16, so both JPEGs hold the same blocks and only the encoder's rounding can differ.
+  const [w, h, left] = [5000, 2600, 1200]
+  const recipe = { layers: [{ clarity: 0.7 }] }
+  await withHarness(async (page) => {
+    const plain = await exportShaped(page, { width: w, height: h, pattern: 'stripes', recipe })
+    const cut = await exportShaped(page, { width: w, height: h, pattern: 'stripes', recipe, frame: { ...NEUTRAL, format: '1:1' } })
+    assert.deepEqual([cut.width, cut.height], [h, h])
+    let worst = { d: 0 }
+    for (let y = 0; y < h; y++)
+      for (let x = 0; x < h; x++)
+        for (let c = 0; c < 3; c++) {
+          const d = Math.abs(at(cut, x, y, c) - at(plain, left + x, y, c))
+          if (d > worst.d) worst = { d, x, y, c }
+        }
+    console.log(`1:1 cut of stripes: largest difference from the plain export ${worst.d}`)
+    assert.ok(worst.d <= 2, `the cut differs from the plain export: ${JSON.stringify(worst)}`)
+  })
+})
+
+test('the vignette is centred on the kept picture, not on the framing', { timeout: 600000 }, async () => {
+  // A flat grey 2600 x 1800 cut to 2.39:1 at the bottom of the framing (offset 1): the picture is the image's rows
+  // 712 to 1800. Centred on the framing, the vignette's brightest rows would sit at the picture's row 188.
+  await withHarness(async (page) => {
+    for (const size of ['full', 2048]) {
+      const recipe = { layers: [{ clarity: 0.5, vignette: { amount: -1 } }] }
+      const frame = { ...NEUTRAL, format: '2.39:1', offset: 1, size }
+      const img = await exportShaped(page, { width: 2600, height: 1800, pattern: 'grey', recipe, frame })
+      const rows = rowMeans(img)
+      const max = Math.max(...rows)
+      const first = rows.findIndex((v) => v >= max - 0.5)
+      const last = rows.findLastIndex((v) => v >= max - 0.5)
+      const middle = (first + last) / 2
+      let asymmetry = 0
+      for (let y = 0; y < img.height; y++) asymmetry = Math.max(asymmetry, Math.abs(rows[y] - rows[img.height - 1 - y]))
+      console.log(`vignette at size ${size}: ${img.width} x ${img.height}, brightest rows ${first} to ${last}, edge row ${rows[0].toFixed(1)}, asymmetry ${asymmetry.toFixed(2)}`)
+      assert.ok(rows[0] < max - 20, `the vignette darkens the top row too little: ${rows[0]} against ${max}`)
+      assert.ok(Math.abs(middle - (img.height - 1) / 2) <= 0.01 * img.height, `brightest rows ${first} to ${last} of ${img.height}`)
+      assert.ok(asymmetry <= 2, `the rows are not symmetric about the middle: ${asymmetry}`)
+    }
+  })
+})
+
+test('a reduced size is the full-size export of the same shape averaged down, also on fine detail', { timeout: 600000 }, async () => {
+  // 4800 x 2400 of a grey gradient with a one-pixel checker, cut to 2.39:1 (4800 x 2008) through a vignette and
+  // clarity, exported at 2048 (2048 x 857, a reduction of 2.34) and at full size. The reference is the full-size
+  // export area-averaged to 2048 x 857 in linear light, as the export averages the decoded image before rendering.
+  // What may differ, and the tolerance it needs: the JPEG encoding of both files (about 1 level on a smooth picture);
+  // the render's tone and clarity are applied before the average in the reference and after it in the export, which
+  // on a checker of plus and minus 16 levels moves the result by about 1 level; the reduced cut may sit up to half a
+  // reduced pixel off the reference's (the source is placed in whole pixels of the reduced image), a fraction of a
+  // level on this gradient and vignette. Hence a mean of at most 1.5 and no pixel beyond 6. Sampling without a filter
+  // leaves a moire of the checker of up to 16 levels.
+  await withHarness(async (page) => {
+    const frame = { ...NEUTRAL, format: '2.39:1' }
+    const spec = { width: 4800, height: 2400, pattern: 'checker', recipe: LOOK }
+    const reduced = await exportShaped(page, { ...spec, frame: { ...frame, size: 2048 } })
+    assert.deepEqual([reduced.width, reduced.height], [2048, 857])
+    const full = await exportShaped(page, { ...spec, frame })
+    assert.deepEqual([full.width, full.height], [4800, 2008])
+    const reference = areaAverage(full, reduced.width, reduced.height)
+    const diffs = []
+    let worst = { d: -1 }
+    for (let y = 0; y < reduced.height; y++)
+      for (let x = 0; x < reduced.width; x++)
+        for (let c = 0; c < 3; c++) {
+          const d = Math.abs(at(reduced, x, y, c) - at(reference, x, y, c))
+          diffs.push(d)
+          if (d > worst.d) worst = { d, x, y, c }
+        }
+    diffs.sort((a, b) => a - b)
+    const mean = diffs.reduce((s, d) => s + d, 0) / diffs.length
+    const p99 = diffs[Math.floor(0.99 * diffs.length)]
+    console.log(`reduced 2.39:1 against the averaged full-size export: mean ${mean.toFixed(2)}, 99th percentile ${p99}, largest ${JSON.stringify(worst)}`)
+    assert.ok(mean <= 1.5, `mean difference ${mean}`)
+    assert.ok(worst.d <= 6, `largest difference ${JSON.stringify(worst)}`)
+  })
+})
+
+test('reducing a 26-megapixel image lets the page repaint while it runs', { timeout: 300000 }, async () => {
+  // 6240 x 4168 (an a6700 RAW) reduced as for a 2048 and a 3840 file of its 5504 x 4128 framing.
+  await withHarness(async (page) => {
+    for (const long of [2048, 3840]) {
+      const scale = long / 5504
+      const spec = { width: 6240, height: 4168, w: Math.round(6240 * scale), h: Math.round(4168 * scale) }
+      const t = await page.evaluate((s) => window.__harness.timeReduce(s), spec)
+      console.log(`reduce 6240 x 4168 to ${spec.w} x ${spec.h}: ${t.ms.toFixed(0)} ms, ${t.pauses} pauses, longest stretch ${t.longestMs.toFixed(1)} ms`)
+      assert.ok(t.pauses > 0, 'the reduction never paused')
+      assert.ok(t.longestMs <= 150, `the reduction ran ${t.longestMs} ms without a pause`)
+    }
   })
 })

@@ -66,15 +66,21 @@ From the image (its size and the camera's framing) and a choice comes a layout:
 - **Framing**: the camera's crop, or the whole image with `fullSensor`.
 - **Source**: the largest rectangle of the format's ratio inside the framing, placed along the cut axis by `offset`
   (-1: top or left, 1: bottom or right), in whole image pixels. For a portrait framing the wide formats (16:9,
-  1.85:1, 2.39:1) are still wide: they cut a horizontal band out of the portrait photo.
+  1.85:1, 2.39:1) are still wide: they cut a horizontal band out of the portrait photo. A format whose ratio is within
+  0.5 % of the framing's is the framing's own: the source is the framing itself, with no cut and no bars, so that a
+  phone's 4000x2252 or 9248x5204 "16:9" photo is not cut by one row or given one-pixel bars.
 - **File**: without bars, the source's size; with bars, the framing's size, the picture centred along the padded
-  axis. With bars and a format equal to the framing's ratio there are no bars.
+  axis. With bars and a format equal to the framing's ratio there are no bars. At full size the picture always has
+  the source's size, pixel for pixel. The picture starts on an even row (and column, for side bars): the JPEG keeps
+  colour at half resolution, and a picture starting on an odd row would share its colour sample with the bar's last
+  row. The two bars then differ by at most 2 pixels.
 - **Caption**: with bars, centred in the bar below the picture when that bar is at least 4 % of the file's height;
   otherwise (no bars, side bars only, or a bar too thin) a black band of 7 % of the picture's height is added below
   the picture and the caption sits centred in it. The text's height is 2.2 % of the file's long edge, at least 12
   pixels.
 - **Size**: everything is scaled so that the file's long edge is the chosen size, never above the full size; all
-  sizes are whole pixels, the picture at least 1 pixel.
+  sizes are whole pixels, the picture at least 1 pixel, rounded to its own scaled size and centred again on an even
+  pixel.
 
 ### The caption text
 
@@ -87,11 +93,23 @@ there is no caption, and the caption switch is off and disabled.
 `exportJpeg` takes the choice and the caption text. It decodes as today, computes the layout, gives the renderer the
 image with the source as its framing (so that the vignette is centred on the picture that is kept, as Lightroom's
 post-crop vignette is), renders the picture area in tiles of at most `EXPORT_TILE` output pixels, fills the rest of the
-canvas with black and draws the caption. The file name gains the format when it is not the original:
+canvas with black and draws the caption.
+
+Every render is at scale 1, one image pixel per output pixel. The renderer samples its source without a filter, so
+rendering a reduced size directly would read only a few of the pixels each output pixel covers (moiré, stair-stepped
+edges, unaveraged noise). For a reduced size the whole decoded image is therefore area-averaged on the CPU to the
+file's scale (in rows, pausing every 25 ms or so so that the page can repaint; about 0.3 s for a 2048 file and 0.6 s
+for a 3840 file of an a6700 RAW in headless Chromium on the PC), the full-size pixels are freed, and the source is
+mapped into the reduced copy as an area of exactly the picture's size, placed at the source's position rounded to
+whole pixels. Reducing the whole image rather than the kept area alone keeps the local-contrast maps and the grain,
+which the renderer sizes to the whole image, in the same proportion to the picture as at full size.
+
+The file name gains the format when it is not the original:
 `<photo>-<look> 2.39.jpg`.
 
-Grain is generated per output pixel: a reduced size has grain as fine as the full size, hence coarser relative to the
-picture. Accepted for now.
+Grain cells are sized to the rendered image's long edge, and a reduced size renders the reduced copy: the grain keeps
+its proportion to the picture, as in the full-size export. At the 2048 size of an a6700 photo the finest grain's cell
+falls below a pixel; how that looks has not been checked.
 
 ### The screen (not decided)
 
@@ -104,14 +122,22 @@ sketches. The last choice is remembered on the device.
 ## Tests
 
 - Unit (geometry): each format on a 4:3 landscape, a 3:2 landscape and a 3:4 portrait framing; offsets -1, 0, 1 stay
-  inside the framing; bars equal on both sides within a pixel; caption inside the bar or in the added band; sizes
-  never enlarge; the neutral choice gives the framing itself and no caption; a 1x1 image does not divide by zero.
+  inside the framing; bars equal on both sides within 2 pixels, the picture on even pixels; at full size the picture
+  has the source's size, reduced its shape within 1.5 pixels; a format within 0.5 % of the framing's ratio gives the
+  framing; caption inside the bar or in the added band; sizes never enlarge; the neutral choice gives the framing
+  itself and no caption; a 1x1 image does not divide by zero; the reduced copy holds the picture's area inside it.
+- Unit (reduction): the row-by-row average gives exactly the values of `areaResample`, and pauses.
 - GPU: the neutral choice gives an export identical to today's; 2.39:1 with bars has black rows above and below and
-  the picture rows equal to the same rows of the plain export; a reduced size matches a single render of the same
-  area at that size within a small tolerance, with no seam at tile borders; the caption band holds non-black pixels
-  only where the text is.
+  the picture rows equal to the same rows of the plain export; a 1:1 cut of sharp stripes through clarity equals the
+  plain export's columns pixel for pixel, tile borders of both included; the vignette is centred on the kept picture
+  at full and reduced size; a reduced size of a fine checker through a vignette and clarity matches the full-size
+  export of the same shape averaged down in linear light; no seam at tile borders of a reduced file; the caption band
+  holds non-black pixels only where the text is, its ink centred; a 26-megapixel reduction pauses at least every
+  150 ms.
 
 ## Open
 
 The look of the screen; whether a caption without bars should sit over the picture instead of in an added band;
-whether the reduced sizes are the right ones for the user's sharing; grain at reduced sizes.
+whether the reduced sizes are the right ones for the user's sharing. Where the caption sits in a very tall lower bar
+(a portrait photo with a wide format) and whether the caption needs a minimum size in the file are decided with the
+screen, where the user sees them.

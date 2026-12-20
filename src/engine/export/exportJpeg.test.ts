@@ -2,9 +2,9 @@ import { contextStub } from '../../ui/sala/canvas.testutil'
 import { NO_LOOK } from '../../data/lookRecipes'
 import { decodePhoto, type DecodedPhoto } from '../decode/decodePhoto'
 import { developedCamera } from '../../domain/photo/developed'
-import { createRenderer, type Renderer } from '../gl/renderer'
-import { layoutFrame, NEUTRAL_FRAME, type FrameChoice } from '../../domain/frame/frame'
-import { exportJpeg } from './exportJpeg'
+import { createRenderer, type Renderer, type SourceImage } from '../gl/renderer'
+import { layoutFrame, NEUTRAL_FRAME, reducedImageOf, type FrameChoice } from '../../domain/frame/frame'
+import { CAPTION_FONT, exportJpeg } from './exportJpeg'
 
 vi.mock('../decode/decodePhoto', () => ({ decodePhoto: vi.fn() }))
 vi.mock('../gl/renderer', async (importOriginal) => ({
@@ -177,25 +177,32 @@ describe('exportJpeg with a frame', () => {
     expect(calls.map((c) => c.name)).toEqual(plain.calls)
   })
 
-  it('renders fractional parts of the source into whole tiles when the file is reduced', async () => {
-    vi.mocked(decodePhoto).mockImplementation(async () => sized(9000, 3000)())
-    const frame: FrameChoice = { ...NEUTRAL_FRAME, format: '2.39:1', size: 3840 }
+  it('renders a reduced file from an area-averaged copy of the whole image, in whole-pixel tiles', async () => {
+    // 4800x1200 at 2.39:1 with bars, long edge 3840: scale 0.8, a picture 2294x960 between side bars of 774 and
+    // 772 pixels (it starts on an even column), two tiles.
+    const flat = (): DecodedPhoto => ({ ...sized(4800, 1200)(), data: new Uint16Array(4800 * 1200 * 3).fill(1000) })
+    vi.mocked(decodePhoto).mockImplementation(async () => flat())
+    const frame: FrameChoice = { ...bars, size: 3840 }
     const { calls, sizes } = recordingContext()
     await exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, null, { frame })
-    const { source, picture } = layoutFrame(sized(9000, 3000)(), frame, false)
-    expect(sizes).toEqual([[3840, picture.height]])
-    const v = views()
-    expect(v.map((x) => [x.outWidth, x.outHeight])).toEqual([[2048, picture.height], [1792, picture.height]])
-    expect(v[0].x).toBe(source.left)
-    expect(v[1].x).toBeCloseTo(v[0].x + v[0].width, 9)
-    expect(v[1].x + v[1].width).toBeCloseTo(source.left + source.width, 9)
-    expect(v[0].width).toBeCloseTo((2048 * source.width) / 3840, 9)
-    for (const x of v) {
-      expect(x.y).toBe(source.top)
-      expect(x.height).toBe(source.height)
-    }
-    expect(calls.filter((c) => c.name === 'putImageData').map((c) => c.args.slice(1))).toEqual([[0, 0], [2048, 0]])
-    expect(calls.some((c) => c.name === 'fillRect')).toBe(false)
+    const layout = layoutFrame(flat(), frame, false)
+    const { picture } = layout
+    expect(layout.scale).toBeCloseTo(0.8, 12)
+    expect(picture).toEqual({ x: 774, y: 0, width: 2294, height: 960 })
+    expect(sizes).toEqual([[3840, 960]])
+    const reduced = reducedImageOf(flat(), layout)
+    expect(reduced).toEqual({ width: 3840, height: 960, crop: { left: 773, top: 0, width: 2294, height: 960 } })
+    const [given, options] = renderer.setImage.mock.calls[0] as [SourceImage, unknown]
+    expect(options).toEqual({ keepData: false })
+    expect([given.width, given.height, given.crop]).toEqual([3840, 960, reduced.crop])
+    expect(given.data).toHaveLength(3840 * 960 * 3)
+    expect(new Set(given.data)).toEqual(new Set([1000]))
+    expect(views()).toEqual([
+      { x: 773, y: 0, width: 2048, height: 960, outWidth: 2048, outHeight: 960 },
+      { x: 773 + 2048, y: 0, width: 246, height: 960, outWidth: 246, outHeight: 960 },
+    ])
+    expect(calls.filter((c) => c.name === 'putImageData').map((c) => c.args.slice(1))).toEqual([[774, 0], [774 + 2048, 0]])
+    expect(calls.findIndex((c) => c.name === 'fillRect')).toBeLessThan(calls.findIndex((c) => c.name === 'putImageData'))
   })
 
   it('draws the caption after the last tile, centred in its bar, in the caption colour', async () => {
@@ -207,8 +214,22 @@ describe('exportJpeg with a frame', () => {
     const text = calls.find((c) => c.name === 'fillText')!
     expect(text.args).toEqual(['PROVA · 1962', caption!.centreX, caption!.centreY])
     expect(text.fillStyle).toBe('#d8d4cc')
-    expect(text.font).toBe(`${caption!.textHeight}px Georgia, "Times New Roman", serif`)
+    expect(text.font).toBe(`${caption!.textHeight}px ${CAPTION_FONT}`)
+    expect(CAPTION_FONT).toBe('Georgia, "Noto Serif", "Times New Roman", serif')
     expect(calls.map((c) => c.name).lastIndexOf('putImageData')).toBeLessThan(calls.indexOf(text))
+  })
+
+  it('draws a letter-spaced caption half a space to the right, so that its ink is centred', async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => sized(1600, 1200)())
+    const frame: FrameChoice = { ...bars, caption: true }
+    const { calls, state } = recordingContext()
+    state.letterSpacing = '0px' // a context that supports the space between letters
+    await exportJpeg(new ArrayBuffer(16), NO_LOOK.recipe, null, { frame, caption: 'PROVA · 1962' })
+    const { caption } = layoutFrame(sized(1600, 1200)(), frame, true)
+    const text = calls.find((c) => c.name === 'fillText')!
+    expect(state.letterSpacing).toBe(`${0.22 * caption!.textHeight}px`)
+    expect(text.args[1]).toBeCloseTo(caption!.centreX + (0.22 * caption!.textHeight) / 2, 9)
+    expect(text.args[2]).toBe(caption!.centreY)
   })
 
   it('shrinks the font of a caption wider than its room, and draws none without a text', async () => {

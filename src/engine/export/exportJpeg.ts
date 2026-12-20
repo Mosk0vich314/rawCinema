@@ -6,12 +6,20 @@
 // frame asks for them, the caption drawn last), which the browser encodes as JPEG. The blurred luminance maps of the
 // local controls are built by the renderer from a reduced render of the whole image (long edge at most
 // FINE_MAP_LONG_EDGE), once, and serve every tile alike.
+//
+// Every render is at scale 1: one image pixel per output pixel. For a reduced size the whole decoded image is first
+// area-averaged on the CPU to the file's scale (the renderer samples its source without a filter, which at a reduction
+// would skip most pixels and alias fine detail), and the kept area is mapped into that reduced copy (reducedImageOf).
+// Reducing the whole image, not the kept area alone, keeps the local-contrast maps and the grain, which the renderer
+// sizes to the whole image, in the same proportion to the picture as in a full-size export.
 
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
-import { layoutFrame, NEUTRAL_FRAME, type FrameChoice, type FrameLayout } from '../../domain/frame/frame'
+import { layoutFrame, NEUTRAL_FRAME, reducedImageOf, type FrameChoice, type FrameLayout } from '../../domain/frame/frame'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import { decodePhoto, type DecodedPhoto, type PhotoSource } from '../decode/decodePhoto'
-import { ContextLost, createRenderer, type Renderer } from '../gl/renderer'
+import type { Crop } from '../decode/orient'
+import { ContextLost, createRenderer, type Renderer, type SourceImage } from '../gl/renderer'
+import { reduceImage } from '../thumb/reduce'
 import { planTiles } from './tiles'
 
 /** Long edge of the square tiles: two RGBA16F targets and one RGBA8 target of this size are about 80 MB. */
@@ -21,10 +29,11 @@ export const EXPORT_TILE = 2048
 const DECODED = 0.4
 const RENDERED = 0.9
 
-/** The caption: colour, typeface and the space between letters as a share of the font size. */
+/** The caption: colour and the space between letters as a share of the font size. */
 const CAPTION_COLOUR = '#d8d4cc'
-const CAPTION_FONT = 'Georgia, "Times New Roman", serif'
 const CAPTION_SPACING = 0.22
+/** The caption's typeface: the app's serif, the same stack as the CSS variable --sala-serif in src/ui/sala/sala.css. */
+export const CAPTION_FONT = 'Georgia, "Noto Serif", "Times New Roman", serif'
 
 export interface ExportOptions {
   /** JPEG quality, 0 to 1; 0.95 by default. */
@@ -44,7 +53,8 @@ const nextFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0))
 
 /**
  * The caption on one line, centred on its place: the font shrinks until the text fits the caption's width. The space
- * between letters is set where the 2D context supports it.
+ * between letters is set where the 2D context supports it; the browser then adds it after the last letter too, so the
+ * text is drawn half a space to the right to centre its ink.
  */
 function drawCaption(context: CanvasRenderingContext2D, caption: NonNullable<FrameLayout['caption']>, text: string): void {
   const spaced = 'letterSpacing' in context
@@ -61,10 +71,11 @@ function drawCaption(context: CanvasRenderingContext2D, caption: NonNullable<Fra
   context.fillStyle = CAPTION_COLOUR
   context.textAlign = 'center'
   context.textBaseline = 'middle'
-  setSize(caption.textHeight)
+  let size = caption.textHeight
+  setSize(size)
   const width = widthOf()
-  if (width > caption.maxWidth) setSize((caption.textHeight * caption.maxWidth) / width)
-  context.fillText(text, caption.centreX, caption.centreY)
+  if (width > caption.maxWidth) setSize((size = (caption.textHeight * caption.maxWidth) / width))
+  context.fillText(text, caption.centreX + (spaced ? (CAPTION_SPACING * size) / 2 : 0), caption.centreY)
 }
 
 /**
@@ -90,13 +101,28 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
 
     const caption = opts.caption || null
     const layout = layoutFrame(image, opts.frame ?? NEUTRAL_FRAME, caption !== null)
-    const { source, canvas: size, picture } = layout
-    renderer = createRenderer(document.createElement('canvas'))
-    // Once on the GPU the decoded pixels are not needed: the renderer keeps no reference to them and this function
-    // drops its own, so they can be freed before the output canvas is allocated. A context lost during the export
-    // then simply fails the export. The kept area is given as the crop, so that the vignette is centred on it.
-    renderer.setImage({ ...image, crop: source }, { keepData: false })
+    const { canvas: size, picture } = layout
+    // What the renderer draws: the decode, or for a reduced file its copy at the file's scale (the full-size pixels
+    // are dropped as soon as it exists). The kept area is given as the crop, so that the vignette is centred on it;
+    // it has the picture's size, so the tiles below render it pixel for pixel.
+    let drawn: (SourceImage & { crop: Crop }) | null
+    if (layout.scale < 1) {
+      const reduced = reducedImageOf(image, layout)
+      drawn = { ...reduced, data: await reduceImage(image.data, image.width, image.height, reduced.width, reduced.height) }
+    } else {
+      drawn = { width: image.width, height: image.height, data: image.data, crop: layout.source }
+    }
     image = null
+    const crop = drawn.crop
+    if (crop.width !== picture.width || crop.height !== picture.height) {
+      throw new Error(`the kept area ${crop.width}x${crop.height} is not the picture's ${picture.width}x${picture.height}`)
+    }
+    renderer = createRenderer(document.createElement('canvas'))
+    // Once on the GPU the pixels are not needed: the renderer keeps no reference to them and this function drops its
+    // own, so they can be freed before the output canvas is allocated. A context lost during the export then simply
+    // fails the export.
+    renderer.setImage(drawn, { keepData: false })
+    drawn = null
     renderer.setCamera(camera)
     renderer.setRecipe(recipe)
 
@@ -109,15 +135,14 @@ export async function exportJpeg(bytes: ArrayBuffer, recipe: RenderRecipe, camer
       context.fillStyle = '#000'
       context.fillRect(0, 0, size.width, size.height)
     }
-    // Tiles in output pixels; each renders the matching part of the source, which may be fractional when the file is
-    // reduced. At full size the part is the tile itself, in whole pixels.
+    // Tiles in output pixels, each rendering the same pixels of the kept area.
     const tiles = planTiles(picture.width, picture.height, EXPORT_TILE)
     for (const [i, tile] of tiles.entries()) {
       renderer.render({
-        x: source.left + (tile.x * source.width) / picture.width,
-        y: source.top + (tile.y * source.height) / picture.height,
-        width: (tile.width * source.width) / picture.width,
-        height: (tile.height * source.height) / picture.height,
+        x: crop.left + tile.x,
+        y: crop.top + tile.y,
+        width: tile.width,
+        height: tile.height,
         outWidth: tile.width,
         outHeight: tile.height,
       })

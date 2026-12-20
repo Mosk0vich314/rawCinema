@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { areaResample, frameSize, reduceFraming } from './reduce'
+import { describe, expect, it, vi } from 'vitest'
+import { areaResample, frameSize, reduceFraming, reduceImage } from './reduce'
 
 const whole = (width: number, height: number) => ({ left: 0, top: 0, width, height })
 
@@ -23,6 +23,52 @@ describe('areaResample', () => {
     const out = areaResample(src, 5, 2, whole(5, 3), 2, 2)
     expect(out).toHaveLength(8)
     for (const v of out) expect(v).toBeCloseTo(123, 4)
+  })
+})
+
+describe('reduceImage', () => {
+  /** A pseudo-random 3-channel image (fixed seed), values over the whole 16-bit range. */
+  function noise(width: number, height: number, seed = 7): Uint16Array {
+    let state = seed
+    return Uint16Array.from({ length: width * height * 3 }, () => {
+      state = (state * 1103515245 + 12345) >>> 0
+      return state >>> 16
+    })
+  }
+  const reference = (src: Uint16Array, width: number, height: number, w: number, h: number) =>
+    Array.from(areaResample(src, width, 3, whole(width, height), w, h), (v) => Math.round(v))
+
+  it.each([
+    [97, 61, 41, 26],
+    [97, 61, 97, 61],
+    [50, 40, 7, 3],
+    [64, 32, 16, 8],
+    [10, 9, 1, 1],
+  ])('gives what areaResample gives, rounded, for %ix%i to %ix%i', async (width, height, w, h) => {
+    const src = noise(width, height)
+    const out = await reduceImage(src, width, height, w, h)
+    expect(out).toBeInstanceOf(Uint16Array)
+    expect(Array.from(out)).toEqual(reference(src, width, height, w, h))
+  })
+
+  it('pauses during a long reduction and gives the same values', async () => {
+    const src = noise(300, 200)
+    let pauses = 0
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => (clock += 10))
+    try {
+      const out = await reduceImage(src, 300, 200, 120, 80, async () => void pauses++)
+      expect(pauses).toBeGreaterThan(10)
+      expect(Array.from(out)).toEqual(reference(src, 300, 200, 120, 80))
+    } finally {
+      vi.restoreAllMocks()
+    }
+  })
+
+  it('refuses sizes that are not positive whole numbers and data of the wrong length', async () => {
+    await expect(reduceImage(new Uint16Array(12), 2, 2, 0, 1)).rejects.toThrow(/w must be/)
+    await expect(reduceImage(new Uint16Array(12), 2, 2, 1.5, 1)).rejects.toThrow(/w must be/)
+    await expect(reduceImage(new Uint16Array(11), 2, 2, 1, 1)).rejects.toThrow(/wrong length/)
   })
 })
 
