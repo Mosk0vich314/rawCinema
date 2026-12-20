@@ -53,11 +53,13 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context,
   whose `setOver` sets the recipe drawn on top of every frame at an amount),
   `src/data` (IndexedDB storage, file import, the cache of look recipes), `src/ui` (the import panel; `sala` the
-  sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip,
-  press for the original), `FilmStrip`, `LookCard`, `ReelSheet`, `ShelfSheet` (the film shelf), `StockLabel` (the
-  label of a stock on the photo), `OverChip` (the chip of the stock on top, with its button) and `Readout`; the banco, stage 3, is described below), `src/domain/look/reels.ts`
-  (looks grouped into reels: the groups holding a dated or created look) and `src/domain/look/shelf.ts` (the other
-  groups, the shelf families), `src/domain/photo` (pure logic for developed photos: the TIFF reader that finds the
+  sala di proiezione screen: `Sala.tsx` wires `usePhotoSession` (open, preview, export), `PhotoStage` (photo, dip, press
+  for the original, the area of the photo the session draws (`session.area`, the canvas taking its shape), the moviola's
+  drag of the cut, a redraw when the canvas's displayed size changes), `FilmStrip`, `LookCard`, `ReelSheet`,
+  `ShelfSheet` (the film shelf), `StockLabel` (the label of a stock on the photo), `OverChip` (the chip of the stock on
+  top, with its button) and `Readout`; the banco, stage 3, is described below), `src/domain/look/reels.ts` (looks
+  grouped into reels: the groups holding a dated or created look) and `src/domain/look/shelf.ts` (the other groups, the
+  shelf families), `src/domain/photo` (pure logic for developed photos: the TIFF reader that finds the
   JPEG preview of a DNG, JPEG size and orientation readers, the 60 megapixel limit and the developed camera;
   `src/engine/decode/decodePhoto.ts` is the one entry point that picks LibRaw, the developed path or a DNG's preview),
   `src/harness` (entry of the GPU test page).
@@ -320,15 +322,17 @@ With no frame or the neutral one the export is what it was. The vignette is cent
 `tests/gpu/frame.test.mjs` covers bars, seams, the vignette's centre, reduced sizes and the caption.
 
 The screen is "la moviola", variant B of the sketches, chosen by the user on 2026-12-20. "Esporta" in the sala's bottom
-bar opens it as a mode of the sala (like the banco, with its own history entry, so the back button closes it): the
-photo shows exactly the kept area (`session.setArea`) on a black stage of the file's shape, bars and caption where the
-export puts them; a row of gates between perforated edges picks the format; dragging the photo along the cut axis, or
-the slider "Posizione del taglio", moves the cut; switches "Bande nere", "Didascalia" (the look's title and year, "LOOK
-+ STOCK" with a stock on top; disabled with no look and no stock) and "Tutto il sensore"; sizes "Piena", "4K",
-"Social", with the file's estimated size; the moviola's own "Esporta" exports, shows the progress and the share button,
-and stays open. With nothing chosen the export is exactly the one of before (no shape is passed). Format, bars,
-caption and size are remembered in `localStorage['rawcinema.frame']`; the cut goes back to the centre and "Tutto il
-sensore" off for each photo. Closing (top bar, back button, another photo) gives the sala its camera framing back.
+bar opens it as a mode of the sala (like the banco, with its own history entry, so the back button closes it): the photo
+shows exactly the kept area (`session.setArea`) on a black stage of the file's shape, bars and caption where the export
+puts them (the stage's shape, picture and caption come from the layout computed on the image at export resolution,
+`FrameState.stage`, so that pixel floors fall as in the file; only the area drawn comes from the preview); a row of
+gates between perforated edges picks the format; dragging the photo along the cut axis, or the slider "Posizione del
+taglio", moves the cut; switches "Bande nere", "Didascalia" (the look's title and year, "LOOK + STOCK" with a stock on
+top; disabled with no look and no stock) and "Tutto il sensore"; sizes "Piena", "4K", "Social", with the file's
+estimated size; the moviola's own "Esporta" exports, shows the progress and the share button, and stays open. With
+nothing chosen the export is exactly the one of before (no shape is passed). Format, bars, caption and size are
+remembered in `localStorage['rawcinema.frame']`; the cut goes back to the centre and "Tutto il sensore" off for each
+photo. Closing (top bar, back button, another photo) gives the sala its camera framing back.
 
 The user asked on 2026-12-20 to go on without questions: apart from the choice of variant B, every choice in the
 design is Claude's call and none is approved yet (formats 4:5 and 1:1, what "bars" means, the caption's text and place,

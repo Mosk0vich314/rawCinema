@@ -7,10 +7,14 @@
 // place, never copied), opens a sample photo in the sala, moves the strip to the first look, waits for it on the photo
 // and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download through the
 // moviola ("Esporta" opens it, its own "Esporta" exports, "Torna alla sala" goes back; every export below goes the same
-// way). In the moviola ("fotogramma") it takes moviola.png, chooses 2.39 with bars and caption (the stage keeps the
-// photo's shape, the picture is 2.39, the caption sits in the lower bar; moviola-bande.png), exports it (" 2.39.jpg",
-// the framing's size, black top rows), exports "Social" without bars (long edge 2048), reloads and finds 2.39 still
-// chosen, checks the controls on a 360 px screen (moviola-360.png) and goes back to the neutral choice. In the banco it
+// way). In the moviola ("fotogramma") it takes moviola.png (the gates' names on one line), chooses 2.39 with bars and
+// caption (the stage keeps the photo's shape, the picture is 2.39, the caption sits in the lower bar;
+// moviola-bande.png), exports it (" 2.39.jpg", the framing's size, black top rows), drags the picture with the mouse
+// (down: "Posizione del taglio" goes down, and stops at -100; across: it stays), exports again and finds the picture
+// moved by the expected rows against the centred export, exports "Social" without bars or caption (long edge 2048,
+// 2.39 wide), leaves the moviola with 2.39 chosen by "‹ Sala" and by the back button (the canvas back to the framing's
+// shape, strip and card back, 2.39 chosen on opening again), reloads and finds 2.39 still chosen, checks the controls
+// on a 360 px screen (moviola-360.png) and goes back to the neutral choice. In the banco it
 // moves Esposizione, checks that the photo changed, saves screenshots of the banco (banco.png, and banco-bande.png with the
 // Bande section open), saves the edit as a new look, finds it on the strip and deletes it again through the save
 // sheet, leaving neither the look nor a draft behind. On the shelf it adds two made-up families of copies of an imported
@@ -472,6 +476,44 @@ async function main() {
             for (let y = Math.floor(h * 0.3); y < Math.ceil(h * 0.7); y++) middle = Math.max(middle, brightest(y))
             return { top, middle }
           }, bytes.toString('base64'))
+        /** The exported JPEG decoded in the page at width w: the mean brightness of each row. */
+        const rowMeans = (bytes, w) =>
+          page.evaluate(
+            async ([base64, width]) => {
+              const binary = atob(base64)
+              const data = new Uint8Array(binary.length)
+              for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i)
+              const bitmap = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }))
+              const h = Math.round((bitmap.height * width) / bitmap.width)
+              const context = new OffscreenCanvas(width, h).getContext('2d')
+              context.drawImage(bitmap, 0, 0, width, h)
+              const pixels = context.getImageData(0, 0, width, h).data
+              const means = []
+              for (let y = 0; y < h; y++) {
+                let sum = 0
+                for (let x = 0; x < width; x++) {
+                  const i = (y * width + x) * 4
+                  sum += 0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]
+                }
+                means.push(sum / width)
+              }
+              return means
+            },
+            [bytes.toString('base64'), w],
+          )
+        /** How far apart the gates' names sit vertically, in CSS pixels (0: on one line). */
+        const namesSpread = () =>
+          page.evaluate(() => {
+            const tops = [...document.querySelectorAll('.moviola-gate-name')].map((n) => n.getBoundingClientRect().top)
+            return Math.max(...tops) - Math.min(...tops)
+          })
+        /** The photo's canvas: width / height of its drawing and of its box on the screen. */
+        const canvasShape = () =>
+          page.evaluate(() => {
+            const canvas = document.querySelector('.sala-canvas')
+            const box = canvas.getBoundingClientRect()
+            return { drawn: canvas.width / canvas.height, shown: box.width / box.height }
+          })
         const settle = () => page.waitForTimeout(400)
         try {
           await openMoviola()
@@ -480,6 +522,8 @@ async function main() {
           const plainShot = join(SHOTS, 'moviola.png')
           await page.screenshot({ path: plainShot })
           shots.push(plainShot)
+          const spread = await namesSpread()
+          check(spread <= 0.5, `the gates' names are ${spread.toFixed(1)} px apart vertically at 412 px`)
 
           await gate('2.39').click()
           await turn('Bande nere', true)
@@ -518,15 +562,98 @@ async function main() {
           check(await gates.isVisible(), 'the moviola closed after the export')
           check(await page.locator('[data-testid="frame-stage"]').isVisible(), 'the stage did not come back after the export')
 
+          // Dragging the picture along the cut axis moves the cut: down shows what is higher in the photo, so the
+          // position goes down, and it stops at -100; a drag across the axis changes nothing.
+          const position = page.getByRole('slider', { name: 'Posizione del taglio', exact: true })
+          const positionNow = async () => Number(await position.inputValue())
+          /** Drags the mouse from the middle of the picture by dx, dy CSS pixels. */
+          const drag = async (dx, dy) => {
+            const { picture } = await boxes()
+            const [x, y] = [picture.left + picture.width / 2, picture.top + picture.height / 2]
+            await page.mouse.move(x, y)
+            await page.mouse.down()
+            await page.mouse.move(x + dx, y + dy, { steps: 10 })
+            await page.mouse.up()
+          }
+          check((await positionNow()) === 0, `the cut is not centred after the export (${await positionNow()})`)
+          await drag(0, 12)
+          const nudged = await positionNow()
+          check(nudged < 0 && nudged > -100, `a short drag down left the position at ${nudged}`)
+          await drag(80, 0)
+          check((await positionNow()) === nudged, `a drag across the axis moved the position from ${nudged} to ${await positionNow()}`)
+          const pictureHeight = (await boxes()).picture.height
+          await drag(0, 3 * pictureHeight)
+          check((await positionNow()) === -100, `a long drag down left the position at ${await positionNow()}, not -100`)
+          await drag(0, 2 * pictureHeight)
+          check((await positionNow()) === -100, `a drag down past the limit left the position at ${await positionNow()}`)
+
+          // At -100 the file's picture starts at the framing's top: its rows are those of the centred export moved
+          // down by half the height the format cuts away. The row means of the two files are compared over the
+          // picture at every shift, and the best one must be that one.
+          const shifted = await exportThroughMoviola()
+          const shiftedFile = join(SHOTS, 'moviola-spostata.jpg')
+          await shifted.saveAs(shiftedFile)
+          shots.push(shiftedFile)
+          await page.getByText(`JPEG pronto: ${shifted.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+          const shiftedBytes = await readFile(shiftedFile)
+          check(jpegSize(shiftedBytes).join('x') === FULL_SIZE.join('x'), 'the moved export has another size')
+          const width = 688
+          const k = width / FULL_SIZE[0]
+          const kept = Math.min(FULL_SIZE[1], Math.round(FULL_SIZE[0] / 2.39))
+          const picTop = 2 * Math.round((FULL_SIZE[1] - kept) / 4)
+          const expected = ((FULL_SIZE[1] - kept) / 2) * k
+          const [centredRows, shiftedRows] = await Promise.all([rowMeans(framedBytes, width), rowMeans(shiftedBytes, width)])
+          const [from, to] = [Math.ceil(picTop * k) + 2, Math.floor((picTop + kept) * k) - 2]
+          const differenceAt = (s) => {
+            let sum = 0
+            let n = 0
+            for (let y = Math.max(from, from + s); y < Math.min(to, to + s); y++) {
+              sum += Math.abs(shiftedRows[y] - centredRows[y - s])
+              n++
+            }
+            return sum / n
+          }
+          const reach = Math.round(1.5 * expected)
+          let best = -reach
+          for (let s = -reach; s <= reach; s++) if (differenceAt(s) < differenceAt(best)) best = s
+          check(
+            Math.abs(best - expected) <= 3,
+            `the moved picture matches the centred one ${best} rows lower, not ${expected.toFixed(1)}`,
+          )
+          check(differenceAt(0) > 2 * differenceAt(best), 'the moved export hardly differs from the centred one')
+
           await size('Social').click()
           await turn('Bande nere', false)
+          await turn('Didascalia', false)
           const social = await exportThroughMoviola()
           const socialFile = join(SHOTS, 'moviola-social.jpg')
           await social.saveAs(socialFile)
           shots.push(socialFile)
           const socialSize = jpegSize(await readFile(socialFile))
           check(Math.max(...socialSize) === 2048, `the Social JPEG is ${socialSize.join('x')}, its long edge not 2048`)
+          check(Math.abs(socialSize[0] / socialSize[1] / 2.39 - 1) < 0.01, `the Social JPEG is ${socialSize.join('x')}, not 2.39`)
           await page.getByText(`JPEG pronto: ${social.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+
+          // Leaving the moviola with 2.39 still chosen gives the sala its camera framing back, the strip and the card,
+          // by "‹ Sala" and by the back button; opening it again shows 2.39.
+          for (const leave of ['top bar', 'back button']) {
+            if (leave === 'top bar') {
+              await closeMoviola()
+            } else {
+              await page.goBack()
+              await gates.waitFor({ state: 'detached' })
+              await strip.waitFor({ state: 'visible' })
+            }
+            await settle()
+            const shape = await canvasShape()
+            check(Math.abs(shape.drawn / framing - 1) < 0.01, `after the ${leave} the photo is drawn ${shape.drawn.toFixed(3)} wide`)
+            check(Math.abs(shape.shown / framing - 1) < 0.01, `after the ${leave} the photo shows ${shape.shown.toFixed(3)} wide`)
+            check((await strip.isVisible()) && (await card.isVisible()), `the strip or the card is not back after the ${leave}`)
+            await openMoviola()
+            check((await gate('2.39').getAttribute('aria-checked')) === 'true', `"2.39" is not chosen on opening after the ${leave}`)
+          }
+          // The caption on again, for the reload below.
+          await turn('Didascalia', true)
 
           // The choice is remembered on the device.
           await page.reload()
@@ -565,9 +692,12 @@ async function main() {
               if (!hit || !(el === hit || el.contains(hit))) problems.push(`${what} is covered`)
               if (el.scrollWidth > el.clientWidth + 1) problems.push(`${what} is cut`)
             }
+            const tops = []
             for (const name of document.querySelectorAll('.moviola-gate-name')) {
               if (name.scrollWidth > name.clientWidth + 1) problems.push(`${name.textContent} is cut`)
+              tops.push(name.getBoundingClientRect().top)
             }
+            if (Math.max(...tops) - Math.min(...tops) > 0.5) problems.push("the gates' names are not on one line")
             const rows = (selector) => [...document.querySelectorAll(selector)].map((el) => el.getBoundingClientRect())
             for (const row of [rows('.moviola-gate'), rows('.moviola-size')]) {
               row.forEach((r, i) => {
