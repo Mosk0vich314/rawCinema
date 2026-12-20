@@ -293,8 +293,36 @@ about 300 MB as 16-bit pixels beside the browser's bitmap).
 Status (2026-12-20): built on branch `foto-sviluppate`, merged into `main` and deployed on the user's request; not seen
 on the phone.
 
+## Stage 4, the fotogramma (2026-12-20)
+
+The export can take a cinema shape. Design: `docs/superpowers/specs/2026-12-20-fotogramma-design.md`. Plan of the
+engine part: `docs/superpowers/plans/2026-12-20-fotogramma-engine.md`. Sketches of the screen, three variants (A a
+sheet over the sala, B "la moviola", a screen of its own, C a mode of the sala like the banco):
+`docs/design/stage4/10-fotogramma.html`.
+
+Built (engine only, no screen): `src/domain/frame/frame.ts` turns the image's size and framing and a `FrameChoice`
+(format original, 16:9, 1.85:1, 2.39:1, 4:5 or 1:1; bars; caption; whole sensor; offset of the cut; size full, 3840 or
+2048) into a layout in whole pixels; `exportJpeg` takes `frame` and `caption`, renders the kept area in tiles, fills
+the bars with black and draws the caption (the app's serif, one line, shrunk to fit). A format within 0.5 % of the
+framing's ratio is the framing itself. A reduced size is made by area-averaging the whole decoded image on the CPU and
+rendering at scale 1. With no frame or the neutral one the export is what it was. The vignette is centred on the kept
+area. `tests/gpu/frame.test.mjs` covers bars, seams, the vignette's centre, reduced sizes and the caption.
+
+The user asked on 2026-12-20 to go on without questions: every choice in the design is Claude's call and none is
+approved yet (formats 4:5 and 1:1, what "bars" means, the caption's text and place, the sizes). The screen is not built:
+it waits for the user's choice among the sketches, and needs its own plan (the renderer will need a way to move the
+vignette's centre without a new upload; a RAW's exact export size is not known before the export).
+
+Status (2026-12-20): engine part built on branch `fotogramma`, not merged, not pushed. No screen reaches it: the app
+behaves as before. The working ledger is the git-ignored `.superpowers/sdd/2026-12-20-fotogramma-engine/`.
+
 ## Open items
 
+- The fotogramma's screen: the user chooses among the sketches in `docs/design/stage4/10-fotogramma.html`; the
+  design's calls await approval. Unmeasured on the phone: the time of a reduced export. The browser's JPEG encoder
+  tints the one row of a bar next to the picture (chroma subsampling).
+- The developed-photo side limit (16384) is above the 8192 this PC's headless Chromium reports as the GPU's largest
+  texture; the phone's limit is unknown. Reading the limit from the GPU at the first open would settle it.
 - The true Expert RAW decode (a JPEG XL DNG 1.7 with a gain table map, which Samsung and Lightroom apply) is a
   separate project and starts with a spike: a JPEG XL decoder in the browser, then the gain table map in the engine.
   Until then Expert RAW files open through their JPEG preview.
