@@ -108,6 +108,7 @@ function fakeStrip(): FakeStrip {
     setPhoto: vi.fn(),
     setReel: vi.fn(),
     setCentre: vi.fn(),
+    setOver: vi.fn(),
     onFrame: vi.fn((cb) => {
       strip.listener = cb
     }),

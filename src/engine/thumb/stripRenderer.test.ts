@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { LookRecipe } from '../../data/lookRecipes'
 import type { Look } from '../../domain/look/look'
 import { neutralLayer, type RenderRecipe } from '../../domain/recipe/layer'
+import { stackRecipes, withoutGrain } from '../../domain/recipe/variants'
 import { ContextLost, type Renderer, type SourceImage } from '../gl/renderer'
 import { createStripRenderer } from './stripRenderer'
 
@@ -360,5 +361,201 @@ describe('strip renderer', () => {
     expect(t.renderers[0].destroy).toHaveBeenCalledTimes(1)
     expect(t.reports).toHaveLength(2)
     expect(t.toBitmap).toHaveBeenCalledTimes(3)
+  })
+})
+
+/** The stock drawn on top in the tests below: a layer of its own, with grain to see it removed too. */
+function overRecipe(): RenderRecipe {
+  const layer = neutralLayer()
+  return { layers: [{ ...layer, saturation: -0.4, grain: { ...layer.grain, amount: 0.3 } }], tables: [], seed: 5, baseCurveEnabled: false }
+}
+
+/** The bitmaps a receiver that follows every report holds at the end, by frame index. */
+function held(reports: [number, FakeBitmap | null][]): Map<number, FakeBitmap> {
+  const map = new Map<number, FakeBitmap>()
+  for (const [index, bitmap] of reports) {
+    if (bitmap) map.set(index, bitmap)
+    else map.delete(index)
+  }
+  return map
+}
+
+/** The fake bitmaps never closed, and a check that none was closed twice. */
+function openBitmaps(bitmaps: FakeBitmap[]): FakeBitmap[] {
+  for (const b of bitmaps) expect(b.close.mock.calls.length, `bitmap ${b.id} closed more than once`).toBeLessThanOrEqual(1)
+  return bitmaps.filter((b) => b.close.mock.calls.length === 0)
+}
+
+const byId = (a: FakeBitmap, b: FakeBitmap) => a.id - b.id
+
+describe('strip renderer with a stock on top', () => {
+  it('draws every frame through the stock set before the reel', async () => {
+    const t = setup()
+    const over = overRecipe()
+    t.strip.setOver({ recipe: over, amount: 0.5 })
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(3), 0, 1)
+    await t.drain()
+    const given = t.renderers[0].setRecipe.mock.calls.map(([r]) => r as RenderRecipe)
+    expect(given).toHaveLength(3)
+    for (const r of given) expect(r).toEqual(withoutGrain(stackRecipes(t.recipe, over, 0.5)))
+    expect(t.reports.map(([i]) => i)).toEqual([0, 1, 2])
+  })
+
+  it('renders the frames again and replaces each one on screen only when its new bitmap arrives', async () => {
+    const t = setup()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(3), 1, 1)
+    await t.drain()
+    const old = new Map(t.reports.map(([i, b]) => [i, b as FakeBitmap]))
+    const before = [...t.reports]
+    t.reports.length = 0
+    /** For each report, whether the old bitmap of that index was already closed when it was made. */
+    const closedAtReport: boolean[] = []
+    t.strip.onFrame((index, bitmap) => {
+      closedAtReport.push(old.get(index)!.close.mock.calls.length > 0)
+      t.reports.push([index, bitmap as unknown as FakeBitmap | null])
+    })
+
+    t.strip.setOver({ recipe: overRecipe(), amount: 0.5 })
+    expect(t.reports).toEqual([])
+    for (const b of old.values()) expect(b.close).not.toHaveBeenCalled()
+
+    await settle()
+    expect(t.reports).toEqual([[1, t.bitmaps[3]]])
+    expect(old.get(1)!.close).toHaveBeenCalledTimes(1)
+    expect(old.get(0)!.close).not.toHaveBeenCalled()
+    expect(old.get(2)!.close).not.toHaveBeenCalled()
+
+    await t.drain()
+    expect(t.reports.map(([i]) => i)).toEqual([1, 2, 0])
+    expect(t.reports.every(([, b]) => b !== null && !old.has(b.id))).toBe(true)
+    expect(closedAtReport).toEqual([false, false, false])
+    for (const b of old.values()) expect(b.close).toHaveBeenCalledTimes(1)
+    expect(openBitmaps(t.bitmaps)).toEqual(t.bitmaps.slice(3))
+    expect(held([...before, ...t.reports])).toEqual(new Map(t.reports.map(([i, b]) => [i, b!])))
+  })
+
+  it('renders the frames again with the look alone once the stock is taken off', async () => {
+    const t = setup()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setOver({ recipe: overRecipe(), amount: 1 })
+    t.strip.setReel(frames(3), 0, 1)
+    await t.drain()
+    const setRecipe = t.renderers[0].setRecipe
+    setRecipe.mockClear()
+    t.strip.setOver(null)
+    await t.drain()
+    expect(setRecipe).toHaveBeenCalledTimes(3)
+    for (const [r] of setRecipe.mock.calls) expect(r).toEqual(withoutGrain(t.recipe))
+    expect(openBitmaps(t.bitmaps)).toEqual(t.bitmaps.slice(3))
+  })
+
+  it('does nothing when given the stock and amount it already has', async () => {
+    const t = setup()
+    const over = overRecipe()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(3), 0, 1)
+    await t.drain()
+    t.strip.setOver(null)
+    await t.drain()
+    expect(t.renderers[0].setRecipe).toHaveBeenCalledTimes(3)
+    t.strip.setOver({ recipe: over, amount: 0.5 })
+    await t.drain()
+    expect(t.renderers[0].setRecipe).toHaveBeenCalledTimes(6)
+    t.reports.length = 0
+    t.strip.setOver({ recipe: over, amount: 0.5 })
+    await t.drain()
+    expect(t.renderers[0].setRecipe).toHaveBeenCalledTimes(6)
+    expect(t.reports).toEqual([])
+    // Another amount of the same stock is a change.
+    t.strip.setOver({ recipe: over, amount: 0.6 })
+    await t.drain()
+    expect(t.renderers[0].setRecipe).toHaveBeenCalledTimes(9)
+  })
+
+  it('with cap 2, drops the old frames that are not rendered again once the reel is done', async () => {
+    const t = setup({ cap: 2 })
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(5), 0, 1)
+    await t.drain()
+    // Kept: 0 and 1; moving the centre to 2 renders 2 and drops 0, leaving 1 and 2.
+    t.strip.setCentre(2)
+    await t.drain()
+    expect(held(t.reports)).toEqual(new Map([[1, t.bitmaps[1]], [2, t.bitmaps[2]]]))
+    const before = [...t.reports]
+    t.reports.length = 0
+
+    t.strip.setOver({ recipe: overRecipe(), amount: 0.5 })
+    await t.drain()
+    // Around centre 2 the refresh renders 2 and 3; frame 1 is not rendered again.
+    expect(t.reports).toEqual([
+      [2, t.bitmaps[3]],
+      [3, t.bitmaps[4]],
+      [1, null],
+    ])
+    expect(t.bitmaps[1].close).toHaveBeenCalledTimes(1)
+    expect(openBitmaps(t.bitmaps)).toEqual([t.bitmaps[3], t.bitmaps[4]])
+    expect(held([...before, ...t.reports])).toEqual(new Map([[2, t.bitmaps[3]], [3, t.bitmaps[4]]]))
+  })
+
+  it.each([
+    ['setReel', (t: ReturnType<typeof setup>) => t.strip.setReel(frames(2), 0, 1)],
+    ['setPhoto', (t: ReturnType<typeof setup>) => t.strip.setPhoto({ width: 3, height: 2, data: new Uint16Array(18) }, CAMERA)],
+    ['destroy', (t: ReturnType<typeof setup>) => t.strip.destroy()],
+  ])('%s during a refresh closes every old and new bitmap once', async (_name, act) => {
+    const t = setup()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(3), 1, 1)
+    await t.drain()
+    t.strip.setOver({ recipe: overRecipe(), amount: 0.5 })
+    // One frame replaced, the next one in flight.
+    await settle()
+    t.holdNextBitmap()
+    await t.step()
+    expect(t.toBitmap).toHaveBeenCalledTimes(5)
+    const before = t.bitmaps.slice()
+    act(t)
+    t.releaseBitmap()
+    await t.drain()
+    for (const b of before) expect(b.close, `bitmap ${b.id}`).toHaveBeenCalledTimes(1)
+    const open = openBitmaps(t.bitmaps)
+    expect([...held(t.reports).values()].sort(byId)).toEqual(open)
+  })
+
+  it('drops the old frame of a look whose recipe cannot be read during a refresh', async () => {
+    const t = setup()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(3), 0, 1)
+    await t.drain()
+    const oldOfOne = t.bitmaps[1]
+    t.get.mockImplementation((l: Look | null) =>
+      l?.id === 'look-1' ? Promise.reject(new Error('profile read failed')) : Promise.resolve({ recipe: t.recipe, notes: [] }),
+    )
+    t.reports.length = 0
+    t.strip.setOver({ recipe: overRecipe(), amount: 0.5 })
+    await t.drain()
+    expect(t.reports).toEqual([
+      [0, t.bitmaps[3]],
+      [1, null],
+      [2, t.bitmaps[4]],
+    ])
+    expect(oldOfOne.close).toHaveBeenCalledTimes(1)
+    expect(openBitmaps(t.bitmaps)).toEqual([t.bitmaps[3], t.bitmaps[4]])
+  })
+
+  it('times the refresh from setOver', async () => {
+    const t = setup()
+    t.strip.setPhoto(PHOTO, CAMERA)
+    t.strip.setReel(frames(3), 1, 1)
+    await t.drain()
+    expect(t.strip.timings().reelMs).toBe(30)
+    t.setClock(2000)
+    t.strip.setOver({ recipe: overRecipe(), amount: 0.5 })
+    expect(t.strip.timings()).toMatchObject({ firstFrameMs: null, visibleMs: null, reelMs: null, frames: 3 })
+    await settle()
+    expect(t.strip.timings()).toMatchObject({ firstFrameMs: 10, visibleMs: null, reelMs: null })
+    await t.drain()
+    expect(t.strip.timings()).toMatchObject({ firstFrameMs: 10, visibleMs: 30, reelMs: 30 })
   })
 })

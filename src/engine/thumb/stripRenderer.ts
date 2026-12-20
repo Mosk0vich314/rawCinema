@@ -1,22 +1,27 @@
-// Renders the frames of a reel (the open photo's reduced copy through each look, grain off) one at a time in the
-// background, in a WebGL context of its own, and hands each frame over as an ImageBitmap. Frames are rendered outwards
-// from the strip's centre and at most a capped number are kept (frameQueue). Every await is followed by a check of the
-// generation, which setReel, setPhoto and destroy bump, so a frame finished for a reel or photo that is no longer
-// current is closed instead of shown. A lost context is replaced by a fresh one; after three losses in a row the strip
-// stops rendering until the next reel or photo.
+// Renders the frames of a reel (the open photo's reduced copy through each look, and through the stock on top when one
+// is set, grain off) one at a time in the background, in a WebGL context of its own, and hands each frame over as an
+// ImageBitmap. Frames are rendered outwards from the strip's centre and at most a capped number are kept (frameQueue).
+// Every await is followed by a check of the generation, which setReel, setPhoto, setOver and destroy bump, so a frame
+// finished for a reel, photo or stock on top that is no longer current is closed instead of shown. setReel and setPhoto
+// drop every frame; setOver is a refresh: the frames on screen become stale and each stays until its index gets a new
+// bitmap (or is given up on, or dropped by the cap), and the stale ones left when the refresh has nothing more to render
+// are dropped. A lost context is replaced by a fresh one; after three losses in a row the strip stops rendering until
+// the next reel, photo or stock on top.
 
 import type { LookRecipe } from '../../data/lookRecipes'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
 import type { Look } from '../../domain/look/look'
-import { withoutGrain } from '../../domain/recipe/variants'
+import type { RenderRecipe } from '../../domain/recipe/layer'
+import { stackRecipes, withoutGrain } from '../../domain/recipe/variants'
 import { ContextLost, createRenderer, type Renderer, type SourceImage } from '../gl/renderer'
 import { createFrameQueue, FRAME_CAP } from './frameQueue'
 
-/** Context losses in a row after which rendering stops until the next setReel or setPhoto. */
+/** Context losses in a row after which rendering stops until the next setReel, setPhoto or setOver. */
 const MAX_LOSSES_IN_A_ROW = 3
 
 export interface StripTimings {
-  /** Milliseconds from setReel to the first frame, to all frames in view, to the whole reel; null until reached. */
+  /** Milliseconds from setReel (or setOver) to the first frame, to all frames in view, to the whole reel; null until
+   *  reached. */
   firstFrameMs: number | null
   visibleMs: number | null
   reelMs: number | null
@@ -34,6 +39,9 @@ export interface StripRenderer {
   /** Starts rendering this reel around centre; inView frames either side of the centre count as "visible". Drops the frames of the previous reel. */
   setReel(frames: (Look | null)[], centre: number, inView: number): void
   setCentre(index: number): void
+  /** The recipe drawn on top of every frame (null: none), at amount 0..1. Frames are rendered again; the ones on
+   *  screen stay until their replacement arrives. */
+  setOver(over: { recipe: RenderRecipe; amount: number } | null): void
   /** bitmap null: the frame was dropped. The receiver owns the bitmap until it is told null, then the renderer closes it. */
   onFrame(cb: (index: number, bitmap: ImageBitmap | null) => void): void
   timings(): StripTimings
@@ -72,16 +80,19 @@ export function createStripRenderer(deps: {
   let centre = 0
   let inView = 0
   let current: { renderer: Renderer; canvas: AnyCanvas } | null = null
-  /** The bitmaps the receiver holds, by frame index. */
+  let over: { recipe: RenderRecipe; amount: number } | null = null
+  /** The bitmaps the receiver holds, by frame index, rendered under the current generation. */
   const bitmaps = new Map<number, ImageBitmap>()
+  /** The bitmaps the receiver holds from before the last refresh, by frame index; never an index of bitmaps. */
+  const stale = new Map<number, ImageBitmap>()
   let listener: ((index: number, bitmap: ImageBitmap | null) => void) | null = null
-  /** Bumped by setReel, setPhoto and destroy: work begun under an older generation is stale. */
+  /** Bumped by setReel, setPhoto, setOver and destroy: work begun under an older generation is stale. */
   let generation = 0
   /** Generation of the rendering loop now running, or null when none runs. */
   let running: number | null = null
   let destroyed = false
   let lossesInARow = 0
-  /** Set after too many losses in a row (or when no renderer can be made): nothing renders until setReel or setPhoto. */
+  /** Set after too many losses in a row (or when no renderer can be made): nothing renders until the next generation. */
   let halted = false
 
   let startedAt = 0
@@ -89,7 +100,7 @@ export function createStripRenderer(deps: {
   let visibleMs: number | null = null
   let reelMs: number | null = null
   let contextLosses = 0
-  /** Frames rendered, or given up on, since the last setReel or setPhoto (frames dropped since included). */
+  /** Frames rendered, or given up on, since the last setReel, setPhoto or setOver (frames dropped since included). */
   const done = new Set<number>()
 
   const report = (index: number, bitmap: ImageBitmap | null) => listener?.(index, bitmap)
@@ -100,6 +111,20 @@ export function createStripRenderer(deps: {
       bitmap.close()
     }
     bitmaps.clear()
+    dropStale()
+  }
+
+  /** The receiver lets go of the stale bitmap of index, if there is one; it is then closed. */
+  function dropStaleAt(index: number): void {
+    const old = stale.get(index)
+    if (!old) return
+    stale.delete(index)
+    report(index, null)
+    old.close()
+  }
+
+  function dropStale(): void {
+    for (const index of [...stale.keys()]) dropStaleAt(index)
   }
 
   function dropRenderer(): void {
@@ -124,8 +149,19 @@ export function createStripRenderer(deps: {
 
   /** Every frame dropped and none rendered: a new generation, with its own timings. */
   function restart(): void {
-    generation++
     dropFrames()
+    begin()
+  }
+
+  /** The frames on screen kept as stale until each is replaced, and every frame rendered again: a new generation. */
+  function refresh(): void {
+    for (const [index, bitmap] of bitmaps) stale.set(index, bitmap)
+    bitmaps.clear()
+    begin()
+  }
+
+  function begin(): void {
+    generation++
     halted = false
     lossesInARow = 0
     startedAt = now()
@@ -151,6 +187,7 @@ export function createStripRenderer(deps: {
         keep = false
         continue
       }
+      dropStaleAt(dropped)
       const old = bitmaps.get(dropped)
       if (!old) continue
       bitmaps.delete(dropped)
@@ -161,6 +198,11 @@ export function createStripRenderer(deps: {
       bitmaps.set(index, bitmap)
       firstFrameMs ??= now() - startedAt
       report(index, bitmap)
+      // The receiver has replaced the stale bitmap of this index with the new one.
+      stale.get(index)?.close()
+      stale.delete(index)
+    } else {
+      dropStaleAt(index)
     }
     const c = Math.min(Math.max(centre, 0), count - 1)
     let inViewDone = true
@@ -194,7 +236,8 @@ export function createStripRenderer(deps: {
         }
         let bitmap: ImageBitmap
         try {
-          made.renderer.setRecipe(withoutGrain(recipe.recipe))
+          const drawn = over ? stackRecipes(recipe.recipe, over.recipe, over.amount) : recipe.recipe
+          made.renderer.setRecipe(withoutGrain(drawn))
           made.renderer.render()
           // A lost context renders nothing without any error.
           if (made.renderer.isContextLost()) throw new ContextLost()
@@ -226,6 +269,8 @@ export function createStripRenderer(deps: {
       }
     } finally {
       if (running === gen) running = null
+      // Nothing more to render for the current generation (or it halted): the frames not rendered again go.
+      if (gen === generation) dropStale()
     }
   }
 
@@ -258,6 +303,13 @@ export function createStripRenderer(deps: {
       centre = index
       queue.setCentre(index)
       kick()
+    },
+
+    setOver(next) {
+      if (destroyed) return
+      if (next === over || (next && over && next.recipe === over.recipe && next.amount === over.amount)) return
+      over = next
+      refresh()
     },
 
     onFrame(cb) {
