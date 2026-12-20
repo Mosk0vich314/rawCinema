@@ -1921,4 +1921,79 @@ describe('Sala with a stock on top', () => {
     expect(made.setOver).toHaveBeenCalledWith({ recipe: top, amount: 1 })
     expect(made.setOver.mock.invocationCallOrder[0]).toBeLessThan(made.setReel.mock.invocationCallOrder[0])
   })
+
+  it("shows only the notes of the stock the chip names: none while the next stock's recipe is read", async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openWithOver(uno, aurora)
+    expect(within(card()).getByText(MISSING)).toBeInTheDocument()
+    let release: () => void = () => {}
+    vi.spyOn(db, 'getProfile').mockImplementation(() => new Promise<StoredProfile | undefined>((resolve) => (release = () => resolve(undefined))))
+    stackStock('Mistral 400')
+    await act(async () => {})
+    expect(within(card()).queryByText(MISSING)).toBeNull()
+    await act(async () => release())
+    expect(await within(card()).findByText(MISSING)).toBeInTheDocument()
+  })
+
+  it("keeps the stock before at its amount, on the photo and the strip, until the next stock's recipe arrives", async () => {
+    const { all, uno, aurora, mistral } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { base, top } = await openWithOver(uno, aurora)
+    const next = await recipeOf(mistral)
+    const fake = strips[0]
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await waitFor(() => expect(fake.setOver).toHaveBeenLastCalledWith({ recipe: top, amount: 0.4 }))
+    const drawnBefore = drawn().length
+    const oversBefore = fake.setOver.mock.calls.length
+    let release: () => void = () => {}
+    vi.spyOn(db, 'getProfile').mockImplementation(() => new Promise<StoredProfile | undefined>((resolve) => (release = () => resolve(undefined))))
+    stackStock('Mistral 400')
+    // The slider already reads 100; what is drawn stays the stock before at 40, past the strip's rest.
+    expect(overSlider()).toHaveValue('100')
+    await act(() => new Promise((resolve) => setTimeout(resolve, STRIP_OVER_REST_MS + 50)))
+    expect(drawn().slice(drawnBefore).every((r) => JSON.stringify(r) === JSON.stringify(stackRecipes(base, top, 0.4)))).toBe(true)
+    expect(drawn().at(-1)).toEqual(stackRecipes(base, top, 0.4))
+    expect(fake.setOver.mock.calls.slice(oversBefore)).toEqual([])
+    await act(async () => release())
+    await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(base, next, 1)))
+    expect(fake.setOver.mock.calls.slice(oversBefore)).toEqual([[{ recipe: next, amount: 1 }]])
+  })
+
+  it("takes the stock off, Intensità back to 100, when its recipe cannot be read", async () => {
+    const { all, uno } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const base = await openOnLook(uno)
+    let fail: () => void = () => {}
+    vi.spyOn(db, 'getProfile').mockImplementation(() => new Promise<StoredProfile | undefined>((_, reject) => (fail = () => reject(new Error('lettura non riuscita')))))
+    stackStock('Aurora 200')
+    expect(screen.getByText(chipText)).toHaveTextContent('sopra: Aurora 200')
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await act(async () => fail())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Errore: lettura non riuscita')
+    expect(screen.queryByText(chipText)).toBeNull()
+    expect(slider()).toHaveValue('100')
+    expect(photoImg()).toHaveAttribute('aria-busy', 'false')
+    expect(drawn().at(-1)).toEqual(base)
+  })
+
+  it('tells the strip the new amount at once when another photo is opened, before its reel, and not again', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    const { top } = await openWithOver(uno, aurora)
+    const fake = strips[0]
+    fireEvent.change(overSlider(), { target: { value: '40' } })
+    await waitFor(() => expect(fake.setOver).toHaveBeenLastCalledWith({ recipe: top, amount: 0.4 }))
+    const oversBefore = fake.setOver.mock.calls.length
+    const reelsBefore = fake.setReel.mock.calls.length
+    await openPhoto('DSC02047.ARW')
+    await act(() => new Promise((resolve) => setTimeout(resolve, STRIP_OVER_REST_MS + 50)))
+    expect(fake.setOver.mock.calls.slice(oversBefore)).toEqual([[{ recipe: top, amount: 1 }]])
+    expect(fake.setReel.mock.calls.length).toBeGreaterThan(reelsBefore)
+    expect(fake.setOver.mock.invocationCallOrder[oversBefore]).toBeLessThan(fake.setReel.mock.invocationCallOrder[reelsBefore])
+  })
 })

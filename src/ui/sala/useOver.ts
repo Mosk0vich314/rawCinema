@@ -16,19 +16,25 @@ type StripOver = { recipe: RenderRecipe; amount: number } | null
  * stacking: the shelf's switch, off at the start and kept until the app is closed. over: the stock on top (null: none),
  * drawn from its saved recipe, never from its draft. top: the recipe on top of the photo, and topId the id of the stock
  * it belongs to; while a newly put stock's recipe is read they stay the ones before (none after none), as the photo
- * keeps its last look. busy: over's own recipe has not arrived yet. stripOver(): what the strip renderer is to draw
- * over its frames, for one made anew.
+ * keeps its last look. amount: how much of top is mixed in, Intensità / 100 once top is over's recipe; while over's
+ * recipe is read it stays the amount top had, so that the stock before is never drawn at the amount meant for the next.
+ * busy: over's own recipe has not arrived yet. stripOver(): what the strip renderer is to draw over its frames, for one
+ * made anew. tellStripNow(): tells the strip renderer top at the current amount at once, without waiting for Intensità
+ * to rest. A stock whose recipe cannot be read comes off by itself: onError reports why and onTakenOff is called, as
+ * taking a stock off puts Intensità back to 100.
  */
 export function useOver({
   recipes,
   intensity,
   stripRef,
   onError,
+  onTakenOff,
 }: {
   recipes: { get(look: Look | null): Promise<LookRecipe> }
   intensity: number
   stripRef: RefObject<StripRenderer | null>
   onError(e: unknown): void
+  onTakenOff(): void
 }) {
   const [stacking, setStacking] = useState(false)
   const [over, setOver] = useState<Look | null>(null)
@@ -41,11 +47,16 @@ export function useOver({
     recipes
       .get(over)
       .then((lookRecipe) => live && setLoaded({ look: over, lookRecipe }))
-      .catch((e) => live && onError(e))
+      .catch((e) => {
+        if (!live) return
+        onError(e)
+        setOver(null)
+        onTakenOff()
+      })
     return () => {
       live = false
     }
-    // onError only reports.
+    // onError only reports; onTakenOff only sets state.
   }, [over, recipes])
 
   const ready = over && loaded?.look === over ? loaded : null
@@ -53,8 +64,9 @@ export function useOver({
   if (ready || !over) topRef.current = ready
   const top = topRef.current?.lookRecipe ?? null
 
-  const intensityRef = useRef(intensity)
-  intensityRef.current = intensity
+  const amountRef = useRef(intensity / 100)
+  if (ready || !over) amountRef.current = intensity / 100
+  const amount = amountRef.current
   /** What the strip renderer was last told to draw over its frames. */
   const sentRef = useRef<StripOver>(null)
   function send(next: StripOver) {
@@ -67,15 +79,15 @@ export function useOver({
   // A stock on or off redraws the frames at once; Intensità does once it rests, since every change redraws them all.
   const topRecipe = top?.recipe ?? null
   useEffect(() => {
-    send(topRecipe ? { recipe: topRecipe, amount: intensityRef.current / 100 } : null)
+    send(topRecipe ? { recipe: topRecipe, amount: amountRef.current } : null)
     // send only reads refs.
   }, [topRecipe])
   useEffect(() => {
     if (!topRecipe) return
-    const timer = window.setTimeout(() => send({ recipe: topRecipe, amount: intensity / 100 }), STRIP_OVER_REST_MS)
+    const timer = window.setTimeout(() => send({ recipe: topRecipe, amount }), STRIP_OVER_REST_MS)
     return () => clearTimeout(timer)
     // send only reads refs.
-  }, [topRecipe, intensity])
+  }, [topRecipe, amount])
 
   return {
     stacking,
@@ -84,7 +96,12 @@ export function useOver({
     setOver,
     top,
     topId: topRef.current?.look.id ?? null,
+    amount,
     busy: over !== null && ready === null,
     stripOver: () => sentRef.current,
+    tellStripNow: () => {
+      const recipe = topRef.current?.lookRecipe.recipe
+      send(recipe ? { recipe, amount: amountRef.current } : null)
+    },
   }
 }

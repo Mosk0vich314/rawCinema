@@ -153,11 +153,12 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /** Context losses of the strip renderers already destroyed (one is made again after each export). */
   const pastLossesRef = useRef(0)
   /** The stock on top of the look (over), drawn over the photo, the strip frames, "Prima" and the export. */
-  const { stacking, setStacking, over, setOver, top, topId, busy: overBusy, stripOver } = useOver({
+  const { stacking, setStacking, over, setOver, top, topId, amount: overAmount, busy: overBusy, stripOver, tellStripNow } = useOver({
     recipes,
     intensity,
     stripRef,
     onError: (e) => setLookError(messageOf(e)),
+    onTakenOff: () => setIntensity(100),
   })
   const overRef = useRef(over)
   overRef.current = over
@@ -287,6 +288,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     const [w, h] = frameSize(preview.crop, FRAME_HEIGHT, window.devicePixelRatio || 1)
     reducedRef.current = { image: reduceFraming(preview, w, h), camera: photo.camera }
     setReduceMs(performance.now() - started)
+    // Intensità went back to 100 with the photo: the frames are drawn at that amount from the start.
+    tellStripNow()
     startStrip()
     // Only a new photo makes a new copy; the preview changes alone after an export.
   }, [photo])
@@ -334,16 +337,17 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   if (ready) onStageRef.current = ready
   const onStage = onStageRef.current
   // Intensità scales the look in the sala; the banco shows the draft at full strength. With a stock on top, the look
-  // (or the draft) stays at full strength and Intensità mixes the stock over it, in the sala and the banco alike.
+  // (or the draft) stays at full strength and Intensità mixes the stock over it, in the sala and the banco alike, at
+  // the amount that belongs to the stock drawn (see useOver).
   const stageRecipe = useMemo(() => {
     const base = onStage.lookRecipe.recipe
-    if (top) return stackRecipes(base, top.recipe, intensity / 100)
+    if (top) return stackRecipes(base, top.recipe, overAmount)
     return banco ? base : scaleRecipe(base, intensity / 100)
-  }, [onStage, top, intensity, banco])
+  }, [onStage, top, overAmount, intensity, banco])
   /** A press in the banco shows the saved look, under the stock on top at the same amount: what the edits changed. */
   const savedCompare = useMemo(
-    () => ({ recipe: top ? stackRecipes(shown.lookRecipe.recipe, top.recipe, intensity / 100) : shown.lookRecipe.recipe, label: 'Prima' }),
-    [shown, top, intensity],
+    () => ({ recipe: top ? stackRecipes(shown.lookRecipe.recipe, top.recipe, overAmount) : shown.lookRecipe.recipe, label: 'Prima' }),
+    [shown, top, overAmount],
   )
   /** The draft the banco edits: the stored one, or a fresh copy of the look until the first change makes it a draft. */
   const freshDraft = useMemo(() => draftOf(applied, new Date().toISOString()), [applied])
@@ -480,8 +484,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   /** The photo shows the card's look, or the stock under its label (its draft, when it has one). */
   const showsCard = ready !== null && ready.lookId === (stock ? stock.id : cardLookId)
   const lookNotes = showsCard ? ready.lookRecipe.notes : []
-  /** The look's notes, then those of the stock on top that the look's do not already say. */
-  const overNotes = top ? top.notes.filter((n) => !lookNotes.includes(n)) : []
+  /** The look's notes, then those of the stock on top that the look's do not already say; only once the recipe on top
+   *  is that of the stock the chip names, not the one before while it is read. */
+  const overNotes = top && !overBusy ? top.notes.filter((n) => !lookNotes.includes(n)) : []
   const notes = [...lookNotes, ...overNotes, ...(photo?.cameraNote ? [photo.cameraNote] : [])]
   const alert = (error ?? lookError) && (
     <p role="alert" className="sala-status sala-alert">
