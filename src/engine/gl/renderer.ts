@@ -378,6 +378,11 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     return EXPOSURE_STOPS_PER_UNIT * exposure + (camera?.baselineExposureOffset ?? 0)
   }
 
+  /** The base curve is applied when the recipe enables it and the picture is not already developed. */
+  function baseCurveOn(): boolean {
+    return recipe.baseCurveEnabled && !camera?.developed
+  }
+
   /** The base pass of an area of the image (image pixels) into a target, at the target's size. */
   function drawBase(area: Area, to: RenderTarget): void {
     const r = resources!
@@ -397,7 +402,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     gl!.uniform1f(b.u_exposureGain, 2 ** baseExposure())
     gl!.uniform1i(b.u_lookEnabled, r.look ? 1 : 0)
     gl!.uniform3i(b.u_lookDims, ...(camera?.lookTableDims ?? [1, 1, 1]))
-    gl!.uniform1i(b.u_baseCurveEnabled, recipe.baseCurveEnabled ? 1 : 0)
+    gl!.uniform1i(b.u_baseCurveEnabled, baseCurveOn() ? 1 : 0)
     gl!.drawArrays(gl!.TRIANGLES, 0, 3)
   }
 
@@ -418,7 +423,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
   function ensureMaps(): void {
     const r = resources!
     const img = image!
-    const key = `${generation}|${baseExposure()}|${recipe.baseCurveEnabled}`
+    const key = `${generation}|${baseExposure()}|${baseCurveOn()}`
     if (r.mapsKey === key) return
     deleteMaps()
     const [fineWidth, fineHeight] = mapSize(img, FINE_MAP_LONG_EDGE)

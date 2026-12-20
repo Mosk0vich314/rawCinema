@@ -45,6 +45,7 @@ export interface SyntheticCamera {
   lookTableDims?: [number, number, number]
   lookTable?: number[]
   baselineExposureOffset: number
+  developed?: boolean
 }
 
 /**

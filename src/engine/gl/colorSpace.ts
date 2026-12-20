@@ -13,6 +13,8 @@ export const REC2020_TO_PCS = whiteToD50([0.6735, 0.1657, 0.1251, 0.2791, 0.6753
 /** Linear ProPhoto to linear sRGB, row-major. */
 export const PROPHOTO_TO_SRGB = multiply(invert(SRGB_TO_PCS), PROPHOTO_TO_PCS)
 export const SRGB_TO_PROPHOTO = invert(PROPHOTO_TO_SRGB)
+/** Linear Display P3 (D65, adapted to D50) to linear ProPhoto, row-major. */
+export const DISPLAY_P3_TO_PROPHOTO = multiply(invert(PROPHOTO_TO_PCS), DISPLAY_P3_TO_PCS)
 
 function whiteToD50(m: number[]): number[] {
   return m.map((v, i) => {

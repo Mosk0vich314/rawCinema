@@ -19,6 +19,8 @@ export interface CameraTransform {
   baselineExposureOffset: number
   /** The profile has its own ProfileToneCurve. The renderer does not apply it (it uses Adobe's default curve). */
   hasToneCurve: boolean
+  /** The image is already developed (a JPEG): the renderer applies no base curve to it. */
+  developed?: boolean
 }
 
 type Vec3 = [number, number, number]

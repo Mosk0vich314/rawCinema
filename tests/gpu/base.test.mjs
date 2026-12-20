@@ -128,6 +128,25 @@ test('applies the base curve to grey as the CPU curve does and preserves hue', {
   })
 })
 
+test('applies no base curve to a developed camera', { timeout: 60000 }, async () => {
+  await withHarness(async (page) => {
+    const camera = { cameraToProPhoto: [1, 0, 0, 0, 1, 0, 0, 0, 1], hueSatDims: [1, 1, 1], hueSat: [], baselineExposureOffset: 0 }
+    const pixels = [[0.18, 0.18, 0.18], [0.3, 0.18, 0.1]]
+    const developedCurveOn = await renderPatch(page, { camera: { ...camera, developed: true }, baseCurve: true, pixels })
+    const developedCurveOff = await renderPatch(page, { camera: { ...camera, developed: true }, baseCurve: false, pixels })
+    const plainCurveOff = await renderPatch(page, { camera, baseCurve: false, pixels })
+    const plainCurveOn = await renderPatch(page, { camera, baseCurve: true, pixels })
+    pixels.forEach((_, i) => {
+      near(developedCurveOn[i], developedCurveOff[i], 1, `developed camera, curve enabled or not, pixel ${i}`)
+      near(developedCurveOn[i], plainCurveOff[i], 1, `developed camera against no curve, pixel ${i}`)
+      assert.ok(
+        plainCurveOn[i].some((v, c) => Math.abs(v - developedCurveOn[i][c]) > 5),
+        `a camera that is not developed gets the curve: ${plainCurveOn[i]} against ${developedCurveOn[i]}`,
+      )
+    })
+  })
+})
+
 test('throws RendererUnavailable without WebGL2', { timeout: 60000 }, async () => {
   await withHarness(async (page) => {
     assert.equal(await page.evaluate(() => window.__harness.rendererUnavailable()), 'RendererUnavailable')
