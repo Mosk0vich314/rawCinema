@@ -475,6 +475,12 @@
   outline-offset: 0;
 }
 
+.banco-save-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--sala-muted);
+}
+
 .banco-field-error {
   margin: -4px 0 0;
   font-size: 12px;

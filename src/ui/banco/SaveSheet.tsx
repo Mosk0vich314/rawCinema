@@ -38,8 +38,10 @@ export function SaveSheet(props: {
   /** The card as typed, trimmed; a year that is not valid yet keeps the draft's year. */
   onCard(card: Card): void
   onClose(): void
+  /** The title of the stock on top of the look, if there is one: the sheet then says it is not saved. */
+  over?: string | null
 }) {
-  const { draft, base, onAction, onCard, onClose } = props
+  const { draft, base, onAction, onCard, onClose, over = null } = props
   const [title, setTitle] = useState(draft.card.title)
   const [year, setYear] = useState(draft.card.year === null ? '' : String(draft.card.year))
   const [cinematographer, setCinematographer] = useState(draft.card.cinematographer)
@@ -114,6 +116,7 @@ export function SaveSheet(props: {
       >
         <h2 className="sala-sheet-title">Salva il look</h2>
         <div className="banco-save-body">
+          {over !== null && <p className="banco-save-note">La pellicola sopra non viene salvata nel look.</p>}
           <label className="banco-field">
             <span>Titolo</span>
             <input

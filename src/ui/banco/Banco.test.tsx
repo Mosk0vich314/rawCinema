@@ -89,6 +89,20 @@ describe('Banco', () => {
     expect(props.onSave).toHaveBeenCalledTimes(1)
   })
 
+  it('adds " + <stock>" to the title while a stock is on top', () => {
+    const draft = draftOf(base, NOW)
+    const named = { ...draft, card: { ...draft.card, title: 'Notte' } }
+    const bar = (over?: string | null) => (
+      <BancoTopBar draft={named} base={base} over={over} onClose={vi.fn()} onSave={vi.fn()} />
+    )
+    const { rerender } = render(bar())
+    expect(screen.getByRole('heading', { level: 2 }).textContent).not.toContain(' + ')
+    rerender(bar('Aurora 200'))
+    const heading = screen.getByRole('heading', { level: 2 })
+    expect(heading.textContent?.startsWith('Notte')).toBe(true)
+    expect(heading.textContent).toContain(' + Aurora 200')
+  })
+
   it('names the frame with no look "Originale"', () => {
     setup({ draft: draftOf(null, NOW), base: null })
     expect(screen.getByRole('heading', { name: 'Originale' })).toBeInTheDocument()

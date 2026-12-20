@@ -43,7 +43,20 @@ export interface BancoProps {
 const draftChanged = (draft: Draft, base: Look | null): boolean => isChanged(draft, base) || cardDiffers(draft, base)
 
 /** The banco's top bar: back to the sala, the look's title marked once anything differs, and "Salva". */
-export function BancoTopBar({ draft, base, onClose, onSave }: { draft: Draft; base: Look | null; onClose(): void; onSave(): void }) {
+export function BancoTopBar({
+  draft,
+  base,
+  over = null,
+  onClose,
+  onSave,
+}: {
+  draft: Draft
+  base: Look | null
+  /** The title of the stock on top of the look, if there is one: the title then ends with " + <stock>". */
+  over?: string | null
+  onClose(): void
+  onSave(): void
+}) {
   return (
     <header className="banco-top">
       <button type="button" onClick={onClose}>
@@ -51,6 +64,7 @@ export function BancoTopBar({ draft, base, onClose, onSave }: { draft: Draft; ba
       </button>
       <h2 className="banco-title">
         {draft.card.title || 'Originale'}
+        {over !== null && ` + ${over}`}
         {draftChanged(draft, base) && <em> · modificato</em>}
       </h2>
       <button type="button" className="banco-save" onClick={onSave}>

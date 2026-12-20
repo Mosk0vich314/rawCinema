@@ -15,6 +15,15 @@ function setup(base: Look | null = lookWith(), over: { onClose?: () => void; dra
 const field = (name: string) => screen.getByRole('textbox', { name }) as HTMLInputElement
 
 describe('SaveSheet', () => {
+  it('says that the stock on top is not saved, only while there is one', () => {
+    const l = lookWith()
+    const props = { draft: draftOf(l, NOW), base: l, onAction: vi.fn(), onCard: vi.fn(), onClose: vi.fn() }
+    const { rerender } = render(<SaveSheet {...props} over="Aurora 200" />)
+    expect(screen.getByRole('dialog')).toHaveTextContent('La pellicola sopra non viene salvata nel look.')
+    rerender(<SaveSheet {...props} />)
+    expect(screen.queryByText('La pellicola sopra non viene salvata nel look.')).toBeNull()
+  })
+
   it('is a dialog titled "Salva il look" with the card prefilled', () => {
     setup()
     const dialog = screen.getByRole('dialog', { name: 'Salva il look' })

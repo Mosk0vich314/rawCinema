@@ -559,6 +559,57 @@
   max-height: 80dvh;
 }
 
+/* The stacking switch: a row between the title and the families. Under .sala-shelf so that it outweighs the plain
+ * `.sala button` reset. */
+.sala-shelf .sala-shelf-switch {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 18px;
+  color: var(--sala-text);
+  font-size: 13px;
+  text-align: left;
+}
+
+.sala-shelf-switch-track {
+  position: relative;
+  flex: none;
+  width: 34px;
+  height: 18px;
+  box-sizing: border-box;
+  border: 1px solid var(--sala-muted);
+  border-radius: 9px;
+  background: var(--sala-bg);
+}
+
+.sala-shelf-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--sala-muted);
+}
+
+.sala-shelf-switch[aria-checked='true'] .sala-shelf-switch-track {
+  border-color: var(--sala-accent);
+}
+
+.sala-shelf-switch[aria-checked='true'] .sala-shelf-switch-track::after {
+  left: 18px;
+  background: var(--sala-accent);
+}
+
+.sala-shelf .sala-shelf-switch:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: -2px;
+}
+
 .sala-shelf-body {
   flex: 1 1 auto;
   min-height: 0;
@@ -650,6 +701,42 @@
   padding: 0 7px;
   overflow: hidden;
   font: 600 12px/1.25 var(--sala-serif);
+}
+
+/* The chip of the stock on top of the look: one line, a narrow spine, the text and the button that takes it off. */
+.sala-over {
+  display: flex;
+  align-items: center;
+  margin: 8px 18px 0;
+  overflow: hidden;
+  border: 1px solid var(--sala-line);
+  border-radius: 3px;
+}
+
+.sala-over-spine {
+  flex: none;
+  align-self: stretch;
+  width: 6px;
+  background: var(--sala-spine);
+}
+
+.sala-over-text {
+  flex: 1;
+  min-width: 0;
+  padding: 0 12px;
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--sala-text);
+}
+
+/* The touch target is 44 px square (the plain `.sala button` height), wider than the glyph. */
+.sala .sala-over-remove {
+  flex: none;
+  min-width: 44px;
+  padding: 0;
+  color: var(--sala-muted);
 }
 
 /* The label of the stock on the photo, in the card's place. */

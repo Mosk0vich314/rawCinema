@@ -12,14 +12,18 @@ const stockCount = (n: number) => (n === 1 ? '1 pellicola' : `${n} pellicole`)
 
 /** A sheet rising from the bottom: role="dialog", aria-label "Scaffale delle pellicole", one <details> per family with
  *  a grid of boxes, one button per stock named by its title, the current one marked aria-current. A tap on a box calls
- *  onPick and leaves the sheet open; Escape and a tap outside call onClose. */
+ *  onPick and leaves the sheet open; Escape and a tap outside call onClose. A switch above the families,
+ *  "Sopra il look attuale", reports through onStacking whether a tapped stock goes on top of the look. */
 export function ShelfSheet(props: {
   families: Family[]
   currentId: string | null
+  /** Whether a stock tapped on the shelf goes on top of the look instead of replacing it. */
+  stacking: boolean
+  onStacking(on: boolean): void
   onPick(look: Look): void
   onClose(): void
 }) {
-  const { families, currentId, onPick, onClose } = props
+  const { families, currentId, stacking, onStacking, onPick, onClose } = props
   const total = families.reduce((sum, family) => sum + family.looks.length, 0)
   const holdsCurrent = (family: Family) => currentId !== null && family.looks.some((look) => look.id === currentId)
   const current = families.find(holdsCurrent)
@@ -63,6 +67,16 @@ export function ShelfSheet(props: {
         onClick={(event) => event.stopPropagation()}
       >
         <h2 className="sala-sheet-title">Scaffale delle pellicole</h2>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={stacking}
+          className="sala-shelf-switch"
+          onClick={() => onStacking(!stacking)}
+        >
+          <span className="sala-shelf-switch-track" aria-hidden="true" />
+          <span>Sopra il look attuale</span>
+        </button>
         <div className="sala-shelf-body">
           {families.map((family) => (
             <details

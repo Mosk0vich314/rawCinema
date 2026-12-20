@@ -621,7 +621,16 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         </>
       )}
       {sheetOpen && reel && <ReelSheet reels={reels} current={reelIndex} onPick={pickReel} onClose={closeSheet} />}
-      {shelfOpen && <ShelfSheet families={shelf} currentId={stock?.id ?? null} onPick={pickStock} onClose={closeShelf} />}
+      {shelfOpen && (
+        <ShelfSheet
+          families={shelf}
+          currentId={stock?.id ?? null}
+          stacking={false}
+          onStacking={() => {}}
+          onPick={pickStock}
+          onClose={closeShelf}
+        />
+      )}
     </div>
   )
 }
