@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { identityRgbTable } from '../crs/rgbTable.testutil'
-import { layerFromSettings, neutralLayer, type RenderRecipe } from './layer'
-import { scaleRecipe, withoutGrain } from './variants'
+import { layerFromSettings, neutralLayer, scaleLayer, type RenderRecipe } from './layer'
+import { scaleRecipe, stackRecipes, withoutGrain } from './variants'
 
 const settings = (values: Record<string, number>, flags: Record<string, boolean> = {}) => ({ values, flags, curves: {} })
 
@@ -91,5 +91,78 @@ describe('withoutGrain', () => {
     withoutGrain(r)
     expect(r).toEqual(before)
     expect(r.layers[0].grain.amount).toBe(0.4)
+  })
+})
+
+describe('stackRecipes', () => {
+  /** Two layers and one table after both. */
+  const base = () => recipe({ tables: [{ table: identityRgbTable(4), amount: 1, after: 2 }] })
+  /** Two layers of its own, one table between them, and other seed and base curve than base's. */
+  const over = () =>
+    recipe({
+      layers: [layerFromSettings(settings({ Contrast2012: -20, Vibrance: 35 })), layerFromSettings(settings({ Exposure2012: -0.5, Clarity2012: 25 }))],
+      tables: [{ table: identityRgbTable(2), amount: 0.8, after: 1 }],
+      seed: 99,
+      baseCurveEnabled: false,
+    })
+
+  it("draws base's layers, then over's scaled to amount", () => {
+    const b = base()
+    const o = over()
+    const stacked = stackRecipes(b, o, 0.5)
+    expect(stacked.layers).toHaveLength(4)
+    expect(stacked.layers[0]).toBe(b.layers[0])
+    expect(stacked.layers[1]).toBe(b.layers[1])
+    expect(stacked.layers[2]).toEqual(scaleLayer(o.layers[0], 0.5))
+    expect(stacked.layers[3]).toEqual(scaleLayer(o.layers[1], 0.5))
+  })
+
+  it("puts over's table after base's layers and table, at its amount times amount", () => {
+    const b = base()
+    const o = over()
+    const stacked = stackRecipes(b, o, 0.5)
+    expect(stacked.tables).toHaveLength(2)
+    expect(stacked.tables[0]).toEqual(b.tables[0])
+    expect(stacked.tables[1].table).toBe(o.tables[0].table)
+    expect(stacked.tables[1].amount).toBeCloseTo(0.4, 6)
+    expect(stacked.tables[1].after).toBe(3)
+  })
+
+  it("keeps base's seed and base curve", () => {
+    const stacked = stackRecipes(base(), over(), 0.5)
+    expect(stacked.seed).toBe(7)
+    expect(stacked.baseCurveEnabled).toBe(true)
+  })
+
+  it('returns base itself at amount 0', () => {
+    const b = base()
+    expect(stackRecipes(b, over(), 0)).toBe(b)
+    expect(stackRecipes(b, over(), -0.2)).toBe(b)
+  })
+
+  it("on a base with no layer and no table, gives over's layers and tables at amount 1, with base's seed", () => {
+    const empty = recipe({ layers: [], tables: [] })
+    const o = over()
+    const stacked = stackRecipes(empty, o, 1)
+    expect(stacked.layers).toEqual(o.layers)
+    expect(stacked.tables).toEqual(o.tables)
+    expect(stacked.tables[0].after).toBe(1)
+    expect(stacked.seed).toBe(7)
+    expect(stacked.baseCurveEnabled).toBe(true)
+  })
+
+  it("places a base table that names more layers than base has after base's layers, so the order holds", () => {
+    const b = recipe({ tables: [{ table: identityRgbTable(4), amount: 1, after: 5 }] })
+    const stacked = stackRecipes(b, over(), 1)
+    expect(stacked.tables.map((t) => t.after)).toEqual([2, 3])
+  })
+
+  it('changes neither argument', () => {
+    const b = base()
+    const o = over()
+    const before = [base(), over()] // independent copies built the same way
+    stackRecipes(b, o, 0.5)
+    expect(b).toEqual(before[0])
+    expect(o).toEqual(before[1])
   })
 })
