@@ -1,6 +1,6 @@
 # Developed photos as input (JPEG and the preview inside a DNG): design
 
-Date: 2026-12-20. Status: approved by the user on 2026-12-20.
+Date: 2026-12-20. Status: approved by the user on 2026-12-20; built on branch `foto-sviluppate` (2026-12-20).
 
 ## Intent
 

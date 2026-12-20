@@ -25,7 +25,12 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   the screen without overlapping, a tap on the strip's centre frame bringing the card back, the families deleted again),
   a made-up stock put on top of the look the strip rests on (chip and card, strip not dimmed, photo changed, screenshot
   `sovrapposta.png`, Intensità pellicola at 0 giving back the look alone, the export named after both, the chip's
-  button taking the stock off) and a change of reel from far along the strip; then
+  button taking the stock off) and a change of reel from far along the strip; a step `developed`
+  (a JPEG the page draws, opened in the sala: note on the card, first strip frame, screenshot `sviluppata.png`, export,
+  and the white-balance hint in the banco) and, only when `tools/local.json` has both phone keys, a step
+  `phone-files` (a phone JPEG and the DNG of Expert RAW: notes, exports, the DNG's JPEG between 4000 and 8160 pixels on
+  its long edge, times of each open and export printed with no file name), both run before the banco step and put the
+  sample ARW back on the screen; then
   `tests/e2e/update.mjs`: two builds whose decoder worker differs, served one after the other, check that the open
   app still opens photos after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting
   version only when no photo is open and nothing runs). Neither `test:gpu` nor `e2e`
@@ -47,7 +52,10 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   press for the original), `FilmStrip`, `LookCard`, `ReelSheet`, `ShelfSheet` (the film shelf), `StockLabel` (the
   label of a stock on the photo), `OverChip` (the chip of the stock on top, with its button) and `Readout`; the banco, stage 3, is described below), `src/domain/look/reels.ts`
   (looks grouped into reels: the groups holding a dated or created look) and `src/domain/look/shelf.ts` (the other
-  groups, the shelf families), `src/harness` (entry of the GPU test page).
+  groups, the shelf families), `src/domain/photo` (pure logic for developed photos: the TIFF reader that finds the
+  JPEG preview of a DNG, JPEG size and orientation readers, the 60 megapixel limit and the developed camera;
+  `src/engine/decode/decodePhoto.ts` is the one entry point that picks LibRaw, the developed path or a DNG's preview),
+  `src/harness` (entry of the GPU test page).
   `tests/gpu` and `tests/e2e` hold the browser tests, `tools/compare` the Lightroom comparison. `spikes/` is throwaway.
 - The banco di sviluppo (stage 3): `src/domain/banco` (`controls.ts` the catalogue of the sliders with range, neutral
   value and track kind; `draft.ts` the working copy of a look and its conversion back to a look), `src/ui/banco`
@@ -74,8 +82,10 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   synthetic profile. It is not measured against Lightroom (`docs/notes/2026-12-fidelity.md`).
 - Vite `base` is `/rawCinema/`; `libraw-wasm` is excluded from `optimizeDeps` and workers use ES module format.
 - Real files are read only through the git-ignored `tools/local.json` (shape in `tools/local.example.json`: `rniDir`,
-  `presetsDir`, `dcpPath`, `samplesDir`; the locations are listed above). Tests that need them skip themselves when it
-  is missing, so `npm test` passes on a clean clone. Never copy those files or text from them into the repository.
+  `presetsDir`, `dcpPath`, `samplesDir`, and the optional `phoneJpegPath` and `phoneDngPath`, a phone JPEG and the DNG
+  of Samsung's Expert RAW mode, for the e2e step `phone-files`; the locations are listed above). Tests that need them
+  skip themselves when it is missing, so `npm test` passes on a clean clone. Never copy those files or text from them
+  into the repository.
 
 ## What the project is
 
@@ -248,8 +258,44 @@ twice the passes.
 Status (2026-12-20): built on branch `sovrapposizione`, merged into `main` and deployed on the user's request; not
 seen on the phone. The working ledger is the git-ignored `.superpowers/sdd/2026-12-20-sovrapposizione/`.
 
+## Developed photos (2026-12-20)
+
+The app also opens photos that are already developed: a JPEG (the phone's standard mode) and, from a DNG it cannot
+decode, the full-size JPEG preview the DNG holds (the phone's Expert RAW mode writes a JPEG XL DNG that LibRaw in
+`libraw-wasm` 1.6.0 cannot read). `decodePhoto` in `src/engine/decode/decodePhoto.ts` is the one entry point: a JPEG
+signature goes to the developed path, a TIFF is read first by `src/domain/photo/tiff.ts` (a DNG with an unreadable raw
+compression goes straight to its preview), everything else goes to LibRaw first and falls back to the browser's own
+decoder. The photo's `source` (`'raw' | 'developed' | 'preview'`) is kept by the session and given to every later
+decode of the same photo, so that an export never comes from another source than the one on screen. Design:
+`docs/superpowers/specs/2026-12-20-foto-sviluppate-design.md`. Plan:
+`docs/superpowers/plans/2026-12-20-foto-sviluppate.md`.
+
+How it works: the browser decodes the picture (`createImageBitmap`) and the pixels are read from a 2D canvas created in
+Display P3 (sRGB where the browser gives only that), so the browser converts the file's own profile and no ICC profile
+is parsed by the app. The 8-bit values are linearised through the sRGB curve into the engine's usual input (linear RGB,
+16 bits, 3 values per pixel); the shaders do not change. The photo's camera is the matrix from linear P3 or sRGB to
+ProPhoto with the flag `developed: true`, and the renderer applies no base curve when it is set. A DNG preview that
+carries its own EXIF orientation keeps it, and the DNG's Orientation tag is used only when the preview has none;
+transparent pixels are flattened onto white. `decodeDeveloped` needs the main thread (an image element gives the
+upright size). Up to 60 megapixels (`DEVELOPED_MAX_PIXELS`) a photo keeps its size; a larger one is reduced by a whole
+factor and the card says so (the engine tests cover the reduction with a 10001x6000 picture). The card also says that
+the look is indicative, and the banco's Luce section says that the white of a developed photo is decided in the file.
+
+Limits: the looks were made for RAW files, so on a developed photo their result is indicative; the source has 8 bits,
+so lifted shadows show steps sooner; there is no white balance for these photos (no camera profile, no as-shot
+neutral); none of it is measured against Lightroom; peak memory on the phone is unmeasured (a 50 megapixel photo is
+about 300 MB as 16-bit pixels beside the browser's bitmap).
+
+Status (2026-12-20): built on branch `foto-sviluppate`, not merged, not pushed, not seen on the phone.
+
 ## Open items
 
+- The true Expert RAW decode (a JPEG XL DNG 1.7 with a gain table map, which Samsung and Lightroom apply) is a
+  separate project and starts with a spike: a JPEG XL decoder in the browser, then the gain table map in the engine.
+  Until then Expert RAW files open through their JPEG preview.
+- Phone checks for developed photos (the spec's last section): time to open and to export a 50 megapixel preview, peak
+  memory, whether the phone's browser opens HEIC, and how the looks read on Samsung's already sharpened and
+  tone-mapped JPEGs.
 - Saving a stock-on-look combination as a look needs its own design. The strip's fluidity with a stock on top (about
   twice the passes per frame) is to be checked on the phone.
 - Task 11 part B (tuning against Lightroom) waits for the user's unedited ("base") exports and the calibration

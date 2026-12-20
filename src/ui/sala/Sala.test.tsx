@@ -314,6 +314,22 @@ describe('Sala', () => {
     expect(screen.queryByText(/Manca il profilo Adobe/)).not.toBeInTheDocument()
   })
 
+  it("says in the banco's Luce section that a developed photo's white balance is decided in the file", async () => {
+    vi.mocked(decodePhoto).mockImplementation(async () => ({
+      ...image(),
+      model: '',
+      source: 'developed',
+      space: 'srgb',
+      full: { width: 8, height: 6 },
+    }))
+    render(<Sala />)
+    await openPhoto('foto.jpg')
+    await enterBanco()
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'Sezioni del banco' })).getByRole('tab', { name: 'Luce' }))
+    expect(screen.getByText('Il bianco di una foto già sviluppata è deciso nel file')).toBeInTheDocument()
+    expect(screen.queryByText('Serve il profilo della fotocamera')).not.toBeInTheDocument()
+  })
+
   it('shows the start screen hint for a RAW or a JPEG', () => {
     render(<Sala />)
     expect(screen.getByText('dalla galleria: RAW o JPEG')).toBeInTheDocument()

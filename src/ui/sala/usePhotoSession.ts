@@ -1,6 +1,6 @@
-// Opening, previewing, exporting and sharing one RAW photo, shared by the screens that show it. The hook owns the
-// photo, its half-size preview and the preview's WebGL renderer; the screen owns the canvas element (through
-// canvasRef and canvasKey) and decides which recipe to draw.
+// Opening, previewing, exporting and sharing one photo (a RAW, a JPEG, or a DNG's JPEG preview), shared by the screens
+// that show it. The hook owns the photo, its half-size preview and the preview's WebGL renderer; the screen owns the
+// canvas element (through canvasRef and canvasKey) and decides which recipe to draw.
 
 import { useRef, useState } from 'react'
 import type { RefObject } from 'react'

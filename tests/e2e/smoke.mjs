@@ -18,8 +18,14 @@
 // and the slider is Intensità again. Then it adds a
 // second reel of copies of an imported look (in the browser's own storage, under made-up names), rests the strip far
 // along the first reel and picks the second one: the strip must open on "Originale" with the photo back to the
-// original (a jump the strip makes itself was once reported as the user's choice). Any request to a host other than
-// the preview server fails the check: nothing may leave the device.
+// original (a jump the strip makes itself was once reported as the user's choice). Two steps cover developed photos:
+// "developed" opens a JPEG the page draws itself (a gradient with four coloured blocks), checks the card's note, the
+// strip's first frame, the export (a .jpg of the same size; screenshot sviluppata.png) and, in the banco's Luce
+// section, the white-balance hint; "phone-files" runs only when tools/local.json also has phoneJpegPath and
+// phoneDngPath naming existing files (a phone JPEG and the DNG of its Expert RAW mode): it opens each, checks the note
+// and the export (the DNG's JPEG is 8160 pixels or less on its long edge and at least 4000) and prints the time each
+// open and export took, never a file name or value. Any request to a host other than the preview server fails the
+// check: nothing may leave the device.
 //
 // Environment:
 //   RAWCINEMA_E2E_SHOTS=dir  where screenshots and the downloaded JPEG go (default: <os tmp>/rawcinema-e2e; they may
@@ -27,7 +33,7 @@
 //   RAWCINEMA_E2E_PORT=n     port for the preview server (default 4174)
 import { spawn } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -54,6 +60,13 @@ const REST_FRAME = 30
 const REST_MS = 150
 /** The camera's framing of the a6700 sample files, at full size. */
 const FULL_SIZE = [5504, 4128]
+/** The cards' notes for a developed photo and for the JPEG preview of a DNG (src/ui/sala/usePhotoSession.ts). */
+const DEVELOPED_NOTE = 'Foto già sviluppata (JPEG): i look sono pensati per i RAW, qui la resa è indicativa.'
+const PREVIEW_NOTE = "Questo DNG non si può ancora decodificare: uso l'anteprima JPEG che contiene."
+const WHITE_HINT = 'Il bianco di una foto già sviluppata è deciso nel file'
+/** The picture the developed step builds, and the long edge a DNG's preview export must have (inclusive range). */
+const MADE_UP_JPEG = [1200, 900]
+const PREVIEW_LONG_EDGE = [4000, 8160]
 /** The look the banco step saves and deletes again. */
 const TEST_LOOK = 'Prova e2e'
 /** The made-up shelf families the shelf step adds: more stocks than SHELF_OPEN_ALL (src/ui/sala/ShelfSheet.tsx), so
@@ -186,6 +199,13 @@ function realFiles() {
   return { imports: [...profiles, ...looks, dcpPath], profiles: profiles.length, looks: looks.length, sample: join(samplesDir, sample) }
 }
 
+/** The phone's JPEG and DNG named in tools/local.json, or null when either key or file is missing. */
+function phoneFiles() {
+  const { phoneJpegPath, phoneDngPath } = local ?? {}
+  if (!phoneJpegPath || !phoneDngPath || !existsSync(phoneJpegPath) || !existsSync(phoneDngPath)) return null
+  return { jpeg: phoneJpegPath, dng: phoneDngPath }
+}
+
 /** Width and height in the frame header (SOF) of a baseline or progressive JPEG. */
 function jpegSize(bytes) {
   check(bytes[0] === 0xff && bytes[1] === 0xd8, 'the download is not a JPEG')
@@ -233,7 +253,8 @@ async function main() {
   const pageErrors = []
   const foreign = new Set()
   const real = realFiles()
-  const expected = real ? 9 : 3
+  const phone = real ? phoneFiles() : null
+  const expected = real ? 10 + (phone ? 1 : 0) : 3
   try {
     await mkdir(SHOTS, { recursive: true })
     preview = await startPreview()
@@ -377,6 +398,125 @@ async function main() {
         await page.getByRole('button', { name: "Apri un'altra foto", exact: true }).waitFor({ state: 'visible' })
         check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
       })
+
+      // The photo that is open is a developed one or a DNG's preview from here to the end of the next two steps: the
+      // card says so, the strip draws a first frame, the export ends in a .jpg. Each opens its photo under a neutral
+      // name.
+      const stripBox = page.getByRole('listbox', { name: 'Pellicola dei look' })
+      const card = page.getByRole('region', { name: 'Scheda del look' })
+      /** Opens a file through the sala's input and returns the milliseconds until the photo and its strip are up. */
+      const openDeveloped = async (file, name, note) => {
+        const started = Date.now()
+        await page.getByLabel('Foto da aprire').setInputFiles(file)
+        await page.getByRole('img', { name: `Foto: ${name}` }).waitFor({ state: 'visible', timeout: 120_000 })
+        await stripBox.waitFor({ state: 'visible', timeout: 60_000 })
+        await page.waitForFunction(
+          () => document.querySelector('[role="listbox"] [role="option"]')?.getAttribute('data-rendered') === 'true',
+          null,
+          { timeout: 60_000 },
+        )
+        const opened = Date.now() - started
+        await card.getByText(note).waitFor({ state: 'visible' })
+        await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+        return opened
+      }
+      /** Exports the open photo; returns the saved file, the name the browser suggested and the milliseconds taken. */
+      const exportOpen = async (saveAs) => {
+        const started = Date.now()
+        const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+        const file = join(SHOTS, saveAs)
+        await download.saveAs(file)
+        shots.push(file)
+        const ms = Date.now() - started
+        await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+        check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
+        return { file, name: download.suggestedFilename(), ms }
+      }
+      /** Puts the sample ARW back on the screen for the steps that follow. */
+      const reopenSample = async () => {
+        await page.getByLabel('Foto da aprire').setInputFiles(real.sample)
+        await page.getByRole('img', { name: `Foto: ${real.sample.split(/[\\/]/).pop()}` }).waitFor({ state: 'visible', timeout: 60_000 })
+        await stripBox.waitFor({ state: 'visible', timeout: 60_000 })
+        await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+      }
+
+      await step('developed', async () => {
+        const [width, height] = MADE_UP_JPEG
+        const base64 = await page.evaluate(
+          async ([w, h]) => {
+            const canvas = document.createElement('canvas')
+            canvas.width = w
+            canvas.height = h
+            const g = canvas.getContext('2d')
+            const gradient = g.createLinearGradient(0, 0, w, h)
+            gradient.addColorStop(0, '#202830')
+            gradient.addColorStop(1, '#e8e0d0')
+            g.fillStyle = gradient
+            g.fillRect(0, 0, w, h)
+            const blocks = ['#c03020', '#30a040', '#2040c0', '#e0c020']
+            blocks.forEach((colour, i) => {
+              g.fillStyle = colour
+              g.fillRect(100 + i * 260, 300, 200, 300)
+            })
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9))
+            const url = await new Promise((resolve) => {
+              const reader = new FileReader()
+              reader.onload = () => resolve(reader.result)
+              reader.readAsDataURL(blob)
+            })
+            return url.split(',')[1]
+          },
+          [width, height],
+        )
+        const name = 'sviluppata-e2e.jpg'
+        const opened = await openDeveloped({ name, mimeType: 'image/jpeg', buffer: Buffer.from(base64, 'base64') }, name, DEVELOPED_NOTE)
+        await page.waitForTimeout(DIP_MS + DRY_MS + 200)
+        const shot = join(SHOTS, 'sviluppata.png')
+        await page.screenshot({ path: shot })
+        shots.push(shot)
+        const exported = await exportOpen('sviluppata-esportata.jpg')
+        check(exported.name.startsWith('sviluppata-e2e-') && exported.name.endsWith('.jpg'), `file name ${exported.name}`)
+        const size = jpegSize(await readFile(exported.file))
+        check(size.join('x') === MADE_UP_JPEG.join('x'), `the JPEG is ${size.join('x')}, not ${MADE_UP_JPEG.join('x')}`)
+        console.log(`developed: open ${opened} ms, export ${exported.ms} ms`)
+
+        await page.getByRole('button', { name: 'Banco', exact: true }).click()
+        const tabs = page.getByRole('tablist', { name: 'Sezioni del banco' })
+        await tabs.waitFor({ state: 'visible' })
+        await tabs.getByRole('tab', { name: 'Luce', exact: true }).click()
+        await page.getByText(WHITE_HINT).waitFor({ state: 'visible' })
+        await page.getByRole('button', { name: '‹ Sala', exact: true }).click()
+        await stripBox.waitFor({ state: 'visible' })
+        await reopenSample()
+      })
+
+      if (phone) {
+        await step('phone-files', async () => {
+          // Neutral copies in the screenshot folder, outside the repository, so that no file name reaches the page, the
+          // log or a failure message; removed at the end.
+          const jpeg = join(SHOTS, 'phone-jpeg.jpg')
+          const dng = join(SHOTS, 'phone-dng.dng')
+          try {
+            await copyFile(phone.jpeg, jpeg)
+            await copyFile(phone.dng, dng)
+            const jpegOpened = await openDeveloped(jpeg, 'phone-jpeg.jpg', DEVELOPED_NOTE)
+            const jpegExport = await exportOpen('phone-jpeg-esportata.jpg')
+            check(jpegExport.name.startsWith('phone-jpeg-') && jpegExport.name.endsWith('.jpg'), 'the phone JPEG export is not named after the photo')
+            console.log(`phone-files: JPEG open ${jpegOpened} ms, export ${jpegExport.ms} ms`)
+
+            const dngOpened = await openDeveloped(dng, 'phone-dng.dng', PREVIEW_NOTE)
+            const dngExport = await exportOpen('phone-dng-esportata.jpg')
+            check(dngExport.name.startsWith('phone-dng-') && dngExport.name.endsWith('.jpg'), 'the phone DNG export is not named after the photo')
+            const [w, h] = jpegSize(await readFile(dngExport.file))
+            const long = Math.max(w, h)
+            check(long >= PREVIEW_LONG_EDGE[0] && long <= PREVIEW_LONG_EDGE[1], `the DNG's JPEG has a long edge of ${long} px`)
+            console.log(`phone-files: DNG open ${dngOpened} ms, export ${dngExport.ms} ms, long edge ${long} px`)
+            await reopenSample()
+          } finally {
+            await Promise.all([jpeg, dng].map((f) => rm(f, { force: true })))
+          }
+        })
+      }
 
       await step('banco', async () => {
         const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
@@ -718,6 +858,7 @@ async function main() {
   await writeFile(join(SHOTS, 'report.json'), JSON.stringify(report, null, 2))
   for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name} (${r.ms ?? 0} ms)${r.ok ? '' : `: ${r.error}`}`)
   if (!real) console.log('SKIP  real files: tools/local.json or one of its folders is missing')
+  else if (!phone) console.log('SKIP  phone-files: phoneJpegPath and phoneDngPath in tools/local.json do not both name a file')
   if (foreign.size) console.log(`FAIL  requests to other hosts: ${[...foreign].join(', ')}`)
   if (pageErrors.length) console.log(`FAIL  uncaught errors in the page: ${pageErrors.join('; ')}`)
   console.log(`screenshots and download: ${SHOTS}`)

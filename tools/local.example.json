@@ -2,5 +2,7 @@
   "rniDir": "C:/path/to/RNI All Films 5 - Pro (extracted)",
   "presetsDir": "C:/path/to/Lightroom CC/Data/<id>/cr_settings",
   "dcpPath": "C:/path/to/Sony ILCE-6700 Adobe Standard.dcp",
-  "samplesDir": "C:/path/to/rawCinema/samples"
+  "samplesDir": "C:/path/to/rawCinema/samples",
+  "phoneJpegPath": "C:/path/to/a/phone/photo.jpg",
+  "phoneDngPath": "C:/path/to/an/expert-raw/photo.dng"
 }
