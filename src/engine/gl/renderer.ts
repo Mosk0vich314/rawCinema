@@ -1,8 +1,9 @@
 // WebGL2 renderer. Passes: "base" into an RGBA16F target (camera profile, the summed exposure of the layers, look
 // table, hue-preserving base tone curve, giving base-curved linear ProPhoto), one "adjust" pass per settings layer
-// (local and global controls; RGBA16F targets used in turn), the "table" pass of the recipe's RGB table after the first
-// layer or after all of them (the same two targets; the table is one small 3D texture) and "finish" (vignette, ProPhoto
-// to sRGB, clip, sRGB encoding, grain, into an RGBA8 target that readPixels reads and that is copied to the canvas). The local controls
+// (local and global controls; RGBA16F targets used in turn), one "table" pass per entry of the recipe's list of RGB
+// tables, each after the number of layers it names, in list order (the same two targets; each distinct table object is
+// one small 3D texture, uploaded once and kept while recipes hold it) and "finish" (vignette, ProPhoto to sRGB, clip,
+// sRGB encoding, grain, into an RGBA8 target that readPixels reads and that is copied to the canvas). The local controls
 // read two blurred luminance maps of the whole image's base pass ("blur" passes), small by design (long edge at most
 // FINE_MAP_LONG_EDGE and COARSE_MAP_LONG_EDGE) and rebuilt only when the base pass changes. Every effect that looks
 // beyond its own pixel works in whole-image coordinates, so a view of part of the image (a tile) matches the same area
@@ -10,7 +11,7 @@
 
 import type { RgbTable } from '../../domain/crs/rgbTable'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
-import { CURVE_SIZE, type RenderRecipe } from '../../domain/recipe/layer'
+import { CURVE_SIZE, type RecipeTable, type RenderRecipe } from '../../domain/recipe/layer'
 import { BASE_CURVE_TABLE } from '../baseCurve'
 import type { Crop } from '../decode/orient'
 import { COARSE_BLUR_RADIUS, COARSE_MAP_LONG_EDGE, EXPOSURE_STOPS_PER_UNIT, FINE_BLUR_RADIUS, FINE_MAP_LONG_EDGE } from '../tuning'
@@ -174,7 +175,14 @@ const FINISH_UNIFORMS = [
 /** Texture units, one per sampler so that samplers of different types never share a unit. */
 const UNIT = { source: 0, hueSat: 1, look: 2, baseCurve: 3, input: 4, curves: 5, fineMap: 6, coarseMap: 7, rgbTable: 8, gamma: 9 } as const
 
-const NEUTRAL_RECIPE: RenderRecipe = { layers: [], table: null, tablePosition: 'afterLayers', seed: 1, baseCurveEnabled: true }
+const NEUTRAL_RECIPE: RenderRecipe = { layers: [], tables: [], seed: 1, baseCurveEnabled: true }
+
+/** One uploaded RGB table: its 3D texture (RGB16UI), its gamma lookup tables (R32F, encode and decode rows) if any. */
+interface TableTexture {
+  texture: WebGLTexture
+  gamma: WebGLTexture | null
+  uniforms: TableUniforms
+}
 
 interface Resources {
   baseProgram: WebGLProgram
@@ -194,9 +202,8 @@ interface Resources {
   look: WebGLTexture | null
   /** The curves of every layer, four rows per layer. */
   curves: WebGLTexture | null
-  /** The recipe's RGB table (RGB16UI 3D) and its gamma lookup tables (R32F, encode and decode rows). */
-  rgbTable: WebGLTexture | null
-  gamma: WebGLTexture | null
+  /** One entry per distinct table object of the current recipe. */
+  rgbTables: Map<RgbTable, TableTexture>
   baseTarget: RenderTarget | null
   /** Second linear target: the adjust passes alternate between it and baseTarget. */
   adjustTarget: RenderTarget | null
@@ -237,9 +244,6 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
   let generation = 0
   let camera: CameraTransform | null = null
   let recipe: RenderRecipe = NEUTRAL_RECIPE
-  /** The table in resources.rgbTable: uploaded again only when the recipe holds another table object. */
-  let uploadedTable: RgbTable | null = null
-  let uploadedUniforms: TableUniforms | null = null
   let resources: Resources | null = null
   const restoredCallbacks: (() => void)[] = []
   build()
@@ -271,8 +275,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       hueSat: null,
       look: null,
       curves: null,
-      rgbTable: null,
-      gamma: null,
+      rgbTables: new Map(),
       baseTarget: null,
       adjustTarget: null,
       outputTarget: null,
@@ -284,7 +287,7 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     uploadImage()
     uploadCamera()
     uploadCurves()
-    uploadRgbTable()
+    uploadRgbTables()
   }
 
   function uploadCurves(): void {
@@ -299,26 +302,34 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R32F, CURVE_SIZE, 4 * recipe.layers.length, 0, gl!.RED, gl!.FLOAT, rows)
   }
 
-  function uploadRgbTable(): void {
+  /**
+   * Keeps one texture per distinct table object of the recipe: uploads the tables not yet uploaded and deletes those
+   * the recipe no longer holds. A restored context starts with an empty map, so every table is uploaded again.
+   */
+  function uploadRgbTables(): void {
     if (!resources) return
-    const table = recipe.table?.table ?? null
-    if (table === uploadedTable && (table === null || resources.rgbTable)) return
-    gl!.deleteTexture(resources.rgbTable)
-    gl!.deleteTexture(resources.gamma)
-    resources.rgbTable = null
-    resources.gamma = null
-    uploadedTable = table
-    uploadedUniforms = table ? tableUniforms(table) : null
-    if (!table) return
-    const n = table.divisions
-    resources.rgbTable = createTexture(gl!, gl!.TEXTURE_3D)
-    gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 1)
-    gl!.texImage3D(gl!.TEXTURE_3D, 0, gl!.RGB16UI, n, n, n, 0, gl!.RGB_INTEGER, gl!.UNSIGNED_SHORT, table.samples)
-    const lut = uploadedUniforms!.gammaLut
-    if (lut) {
-      resources.gamma = createTexture(gl!, gl!.TEXTURE_2D)
-      gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 4)
-      gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R32F, GAMMA_LUT_SIZE + 1, 2, 0, gl!.RED, gl!.FLOAT, lut)
+    const tables = resources.rgbTables
+    const wanted = new Set(recipe.tables.map((t) => t.table))
+    for (const [table, uploaded] of tables) {
+      if (wanted.has(table)) continue
+      gl!.deleteTexture(uploaded.texture)
+      gl!.deleteTexture(uploaded.gamma)
+      tables.delete(table)
+    }
+    for (const table of wanted) {
+      if (tables.has(table)) continue
+      const uniforms = tableUniforms(table)
+      const n = table.divisions
+      const texture = createTexture(gl!, gl!.TEXTURE_3D)
+      gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 1)
+      gl!.texImage3D(gl!.TEXTURE_3D, 0, gl!.RGB16UI, n, n, n, 0, gl!.RGB_INTEGER, gl!.UNSIGNED_SHORT, table.samples)
+      let gamma: WebGLTexture | null = null
+      if (uniforms.gammaLut) {
+        gamma = createTexture(gl!, gl!.TEXTURE_2D)
+        gl!.pixelStorei(gl!.UNPACK_ALIGNMENT, 4)
+        gl!.texImage2D(gl!.TEXTURE_2D, 0, gl!.R32F, GAMMA_LUT_SIZE + 1, 2, 0, gl!.RED, gl!.FLOAT, uniforms.gammaLut)
+      }
+      tables.set(table, { texture, gamma, uniforms })
     }
   }
 
@@ -502,18 +513,19 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
     gl!.drawArrays(gl!.TRIANGLES, 0, 3)
   }
 
-  /** The table pass of the recipe's table, from one linear target into the other; per pixel, so any view works. */
-  function drawTable(from: RenderTarget, to: RenderTarget): void {
+  /** The table pass of one table of the recipe, from one linear target into the other; per pixel, so any view works. */
+  function drawTable(entry: RecipeTable, from: RenderTarget, to: RenderTarget): void {
     const r = resources!
     const t = r.table
-    const { table, amount } = recipe.table!
-    const u = uploadedUniforms!
+    const { table, amount } = entry
+    const uploaded = r.rgbTables.get(table)!
+    const u = uploaded.uniforms
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, to.framebuffer)
     gl!.viewport(0, 0, to.width, to.height)
     gl!.useProgram(r.tableProgram)
     bind(UNIT.input, gl!.TEXTURE_2D, from.texture, t.u_input)
-    bind(UNIT.rgbTable, gl!.TEXTURE_3D, r.rgbTable, t.u_table)
-    bind(UNIT.gamma, gl!.TEXTURE_2D, r.gamma, t.u_gamma)
+    bind(UNIT.rgbTable, gl!.TEXTURE_3D, uploaded.texture, t.u_table)
+    bind(UNIT.gamma, gl!.TEXTURE_2D, uploaded.gamma, t.u_gamma)
     gl!.uniform1i(t.u_divisions, table.divisions)
     gl!.uniform1f(t.u_amount, amount)
     gl!.uniform1i(t.u_matrixEnabled, u.encodeMatrix ? 1 : 0)
@@ -587,11 +599,14 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
         if (layer.curveLut.length !== CURVE_SIZE * 4) throw new Error(`layer ${i}: curveLut must hold ${CURVE_SIZE * 4} values`)
         if (layer.hsl.length !== 24) throw new Error(`layer ${i}: hsl must hold 24 values`)
       })
-      const t = r.table?.table
-      if (t && t.samples.length !== t.divisions ** 3 * 3) throw new Error(`table: samples must hold ${t.divisions ** 3 * 3} values`)
+      r.tables.forEach(({ table: t, after }, i) => {
+        if (t.samples.length !== t.divisions ** 3 * 3) throw new Error(`table ${i}: samples must hold ${t.divisions ** 3 * 3} values`)
+        if (!Number.isInteger(after) || after < 0) throw new Error(`table ${i}: after must be a whole number of layers, not ${after}`)
+        if (i > 0 && after < r.tables[i - 1].after) throw new Error(`table ${i}: after (${after}) is below that of the table before it`)
+      })
       recipe = r
       uploadCurves()
-      uploadRgbTable()
+      uploadRgbTables()
     },
 
     render(view) {
@@ -612,11 +627,16 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
         draw(linear, next)
         linear = next
       }
-      // Number of layers drawn before the table.
-      const tableAfter = recipe.tablePosition === 'betweenLayers' ? Math.min(1, recipe.layers.length) : recipe.layers.length
-      for (let i = 0; i <= recipe.layers.length; i++) {
-        if (i === tableAfter && recipe.table) step(drawTable)
-        if (i < recipe.layers.length) step((from, to) => drawAdjust(i, v, from, to))
+      // Before layer i, the tables whose after is i (the last round also takes any after beyond the layers), in list
+      // order; after never decreases along the list, so one index walks it.
+      const { layers, tables } = recipe
+      let nextTable = 0
+      for (let i = 0; i <= layers.length; i++) {
+        while (nextTable < tables.length && (tables[nextTable].after <= i || i === layers.length)) {
+          const entry = tables[nextTable++]
+          step((from, to) => drawTable(entry, from, to))
+        }
+        if (i < layers.length) step((from, to) => drawAdjust(i, v, from, to))
       }
       drawFinish(v, linear, output)
 
@@ -663,7 +683,11 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
         gl.deleteProgram(r.tableProgram)
         gl.deleteProgram(r.finishProgram)
         gl.deleteVertexArray(r.vao)
-        for (const t of [r.baseCurve, r.source, r.hueSat, r.look, r.curves, r.rgbTable, r.gamma]) gl.deleteTexture(t)
+        for (const t of [r.baseCurve, r.source, r.hueSat, r.look, r.curves]) gl.deleteTexture(t)
+        for (const { texture, gamma } of r.rgbTables.values()) {
+          gl.deleteTexture(texture)
+          gl.deleteTexture(gamma)
+        }
         deleteRenderTarget(gl, r.baseTarget)
         deleteRenderTarget(gl, r.adjustTarget)
         deleteRenderTarget(gl, r.outputTarget)

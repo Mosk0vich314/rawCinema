@@ -13,7 +13,7 @@ const CAMERA = null
 /** A recipe with grain, so the tests can see it removed. */
 function grainyRecipe(): RenderRecipe {
   const layer = neutralLayer()
-  return { layers: [{ ...layer, grain: { ...layer.grain, amount: 0.5 } }], table: null, tablePosition: 'afterLayers', seed: 1, baseCurveEnabled: true }
+  return { layers: [{ ...layer, grain: { ...layer.grain, amount: 0.5 } }], tables: [], seed: 1, baseCurveEnabled: true }
 }
 
 const look = (id: string) => ({ id }) as Look

@@ -9,6 +9,7 @@ import { layerFromSettings, type RenderRecipe } from './layer'
 export interface RecipeOptions {
   /** Which settings layer comes first. */
   order: 'profileFirst' | 'lookFirst'
+  /** Where the profile's table goes: after both layers, or after the first (betweenLayers). */
   tablePosition: 'afterLayers' | 'betweenLayers'
   seed: number
   /**
@@ -31,7 +32,7 @@ export interface BuiltRecipe {
 
 /** profile: the look's film profile (look.profileUuid), or null when it is not available. */
 export function buildRecipe(look: Look | null, profile: StoredProfile | null, options: RecipeOptions = defaultRecipeOptions): BuiltRecipe {
-  const recipe: RenderRecipe = { layers: [], table: null, tablePosition: options.tablePosition, seed: options.seed, baseCurveEnabled: true }
+  const recipe: RenderRecipe = { layers: [], tables: [], seed: options.seed, baseCurveEnabled: true }
   const built: BuiltRecipe = { recipe, profileMissing: false, tableUnsupported: false }
   if (!look) return built
   if (profile && profile.uuid !== look.profileUuid) {
@@ -52,7 +53,10 @@ export function buildRecipe(look: Look | null, profile: StoredProfile | null, op
       table = decodeRgbTable(profile.tableEncoded)
       options.tables?.set(profile.uuid, table)
     }
-    if (isSupportedRgbTable(table)) recipe.table = { table, amount: tableAmount(table, look.profileAmount) }
+    if (isSupportedRgbTable(table)) {
+      const after = options.tablePosition === 'betweenLayers' ? Math.min(1, recipe.layers.length) : recipe.layers.length
+      recipe.tables = [{ table, amount: tableAmount(table, look.profileAmount), after }]
+    }
     else built.tableUnsupported = true
   }
   return built

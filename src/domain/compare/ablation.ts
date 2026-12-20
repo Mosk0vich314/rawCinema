@@ -62,5 +62,5 @@ export function ablateRecipe(recipe: RenderRecipe, order: RecipeOptions['order']
     if (profileIndex < 0) throw new Error('the recipe has no film profile layer to drop controls from')
     layers[profileIndex] = dropGroups(layers[profileIndex], ablation.profile)
   }
-  return { ...recipe, layers, table: ablation.table ? null : recipe.table }
+  return { ...recipe, layers, tables: ablation.table ? [] : recipe.tables }
 }

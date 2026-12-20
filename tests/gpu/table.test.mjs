@@ -130,6 +130,40 @@ test('the table goes after the first layer or after all layers', { timeout: 1200
   })
 })
 
+test('two tables are drawn one after the other, in the order of the list', { timeout: 120000 }, async () => {
+  await withHarness(async (page) => {
+    const { pixels, proPhotoToSrgb } = await fromSrgb(page, COLOURS)
+    const invert = table(INVERT_RED)
+    const desaturate = table(DESATURATE)
+    // The reference of the single-table tests, the second table applied to the output of the first.
+    const expected = (first, second) =>
+      pixels.map((p) => apply(proPhotoToSrgb, rgbTable(rgbTable(p, first, 1), second, 1)).map((v) => Math.round(encodeSrgb(clamp01(v)) * 255)))
+    const invertFirst = await render(page, pixels, { tables: [{ table: invert, amount: 1 }, { table: desaturate, amount: 1 }] })
+    const desaturateFirst = await render(page, pixels, { tables: [{ table: desaturate, amount: 1 }, { table: invert, amount: 1 }] })
+    assert.ok(maxDiff(invertFirst, desaturateFirst) > 8, `the order matters: ${JSON.stringify(invertFirst)} against ${JSON.stringify(desaturateFirst)}`)
+    for (const [name, out, ref] of [
+      ['inverted red, then desaturated', invertFirst, expected(invert, desaturate)],
+      ['desaturated, then inverted red', desaturateFirst, expected(desaturate, invert)],
+    ]) {
+      assert.ok(maxDiff(out, ref) <= 2, `${name}: ${JSON.stringify(out)}, reference ${JSON.stringify(ref)}`)
+    }
+
+    // A second table at amount 0 leaves the first alone.
+    const alone = await render(page, pixels, { table: { table: invert, amount: 1 } })
+    const withIdle = await render(page, pixels, { tables: [{ table: invert, amount: 1 }, { table: desaturate, amount: 0 }] })
+    assert.deepEqual(withIdle, alone)
+
+    // after counts the layers drawn before the table, as tablePosition does for the shorthand.
+    const layers = [{ exposure: 0.5 }, { saturation: -0.6 }]
+    const tint = table((c) => [c[0], c[1], c[2] + 0.15])
+    const listed = await render(page, pixels, { layers, tables: [{ table: tint, amount: 1, after: 1 }] })
+    const shorthand = await render(page, pixels, { layers, table: { table: tint, amount: 1 }, tablePosition: 'betweenLayers' })
+    const atEnd = await render(page, pixels, { layers, table: { table: tint, amount: 1 } })
+    assert.deepEqual(listed, shorthand)
+    assert.ok(maxDiff(listed, atEnd) > 2, 'the layers do not commute with the table')
+  })
+})
+
 test('keeps the table after the WebGL context is lost and restored', { timeout: 120000 }, async () => {
   await withHarness(async (page) => {
     const { pixels } = await fromSrgb(page, COLOURS)

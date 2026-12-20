@@ -42,8 +42,7 @@ describe('ablateRecipe', () => {
   const table = { table: { divisions: 2, samples: new Uint16Array(24), primaries: 4, gamma: 0, gamut: 0, minAmount: 0, maxAmount: 1 }, amount: 1 }
   const recipe = (layers: number): RenderRecipe => ({
     layers: Array.from({ length: layers }, busy),
-    table: table as unknown as RenderRecipe['table'],
-    tablePosition: 'afterLayers',
+    tables: [{ ...table, after: 2 }] as unknown as RenderRecipe['tables'],
     seed: 1,
     baseCurveEnabled: true,
   })
@@ -60,7 +59,7 @@ describe('ablateRecipe', () => {
   })
 
   it('drops the table, and nothing with no ablation', () => {
-    expect(ablateRecipe(recipe(2), 'lookFirst', { ...NO_ABLATION, table: true }).table).toBeNull()
+    expect(ablateRecipe(recipe(2), 'lookFirst', { ...NO_ABLATION, table: true }).tables).toEqual([])
     expect(ablateRecipe(recipe(2), 'lookFirst', NO_ABLATION)).toEqual(recipe(2))
   })
 

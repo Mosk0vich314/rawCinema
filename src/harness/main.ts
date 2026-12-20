@@ -68,6 +68,9 @@ export interface TableSpec {
   amount: number
 }
 
+/** The recipe's list of tables, in drawing order; after defaults to the number of layers. */
+export type TableListSpec = (TableSpec & { after?: number })[]
+
 export interface PatchSpec {
   /**
    * 'identity': no camera profile; a synthetic profile; rgbCam: LibRaw's matrix alone (the fallback without a
@@ -79,9 +82,11 @@ export interface PatchSpec {
   /** Default true. */
   baseCurve?: boolean
   layers?: LayerSpec[]
+  /** Shorthand for tables holding this one table, placed by tablePosition; not together with tables. */
   table?: TableSpec
   /** Default 'afterLayers'. */
-  tablePosition?: RenderRecipe['tablePosition']
+  tablePosition?: RecipeOptions['tablePosition']
+  tables?: TableListSpec
   /** Linear camera RGB (white balance applied), 0 to 1, rendered as a one-row image. */
   pixels: number[][]
 }
@@ -250,16 +255,19 @@ function recipeOf(spec: {
   baseCurve?: boolean
   layers?: LayerSpec[]
   table?: TableSpec
-  tablePosition?: RenderRecipe['tablePosition']
+  tablePosition?: RecipeOptions['tablePosition']
+  tables?: TableListSpec
   seed?: number
 }): RenderRecipe {
+  if (spec.table && spec.tables) throw new Error('give table or tables, not both')
   const layers = (spec.layers ?? []).map(layerOf)
   if (spec.exposure) layers.push(layerOf({ exposure: spec.exposure }))
-  const table = spec.table ? { table: { ...spec.table.table, samples: Uint16Array.from(spec.table.table.samples) }, amount: spec.table.amount } : null
+  const tableOf = (t: TableSpec, after: number) => ({ table: { ...t.table, samples: Uint16Array.from(t.table.samples) }, amount: t.amount, after })
+  const shorthandAfter = spec.tablePosition === 'betweenLayers' ? Math.min(1, layers.length) : layers.length
+  const tables = spec.table ? [tableOf(spec.table, shorthandAfter)] : (spec.tables ?? []).map((t) => tableOf(t, t.after ?? layers.length))
   return {
     layers,
-    table,
-    tablePosition: spec.tablePosition ?? 'afterLayers',
+    tables,
     seed: spec.seed ?? 1,
     baseCurveEnabled: spec.baseCurve ?? true,
   }

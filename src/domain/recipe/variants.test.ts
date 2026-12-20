@@ -11,8 +11,7 @@ function recipe(over: Partial<RenderRecipe> = {}): RenderRecipe {
       layerFromSettings(settings({ Exposure2012: 1, Contrast2012: 40, GrainAmount: 40, GrainSize: 60, GrainFrequency: 70 })),
       layerFromSettings(settings({ Saturation: -30, PostCropVignetteAmount: -20, PostCropVignetteMidpoint: 30 })),
     ],
-    table: { table: identityRgbTable(4), amount: 0.8 },
-    tablePosition: 'betweenLayers',
+    tables: [{ table: identityRgbTable(4), amount: 0.8, after: 1 }],
     seed: 7,
     baseCurveEnabled: true,
     ...over,
@@ -33,9 +32,9 @@ describe('scaleRecipe', () => {
     expect(scaled.layers[0].exposure).toBeCloseTo(0.5, 6)
     expect(scaled.layers[0].contrast).toBeCloseTo(0.2, 6)
     expect(scaled.layers[1].saturation).toBeCloseTo(-0.15, 6)
-    expect(scaled.table?.amount).toBeCloseTo(0.4, 6)
-    expect(scaled.table?.table).toEqual(identityRgbTable(4))
-    expect(scaled.tablePosition).toBe('betweenLayers')
+    expect(scaled.tables[0]?.amount).toBeCloseTo(0.4, 6)
+    expect(scaled.tables[0]?.table).toEqual(identityRgbTable(4))
+    expect(scaled.tables[0].after).toBe(1)
     expect(scaled.seed).toBe(7)
     expect(scaled.baseCurveEnabled).toBe(true)
   })
@@ -44,7 +43,7 @@ describe('scaleRecipe', () => {
     const scaled = scaleRecipe(recipe({ layers: [...recipe().layers, layerFromSettings(settings({}, { ConvertToGrayscale: true }))] }), 0)
     expect(scaled.layers).toHaveLength(3)
     for (const layer of scaled.layers) expect(layer).toEqual(neutralLayer())
-    expect(scaled.table?.amount).toBe(0)
+    expect(scaled.tables[0]?.amount).toBe(0)
     expect(scaled.layers[2].grayscale).toBe(false)
   })
 
@@ -55,7 +54,14 @@ describe('scaleRecipe', () => {
   })
 
   it('keeps a missing table missing', () => {
-    expect(scaleRecipe(recipe({ table: null }), 0.5).table).toBeNull()
+    expect(scaleRecipe(recipe({ tables: [] }), 0.5).tables).toEqual([])
+  })
+
+  it('scales every table of the list and keeps each one\'s place', () => {
+    const second = { ...identityRgbTable(2), maxAmount: 2 }
+    const scaled = scaleRecipe(recipe({ tables: [{ table: identityRgbTable(4), amount: 0.8, after: 1 }, { table: second, amount: 2, after: 2 }] }), 0.25)
+    expect(scaled.tables.map((t) => [t.amount, t.after])).toEqual([[0.2, 1], [0.5, 2]])
+    expect(scaled.tables[1].table).toBe(second)
   })
 
   it('does not change its argument', () => {
@@ -74,7 +80,7 @@ describe('withoutGrain', () => {
     expect(out.layers[0].grain.size).toBe(0.6)
     expect(out.layers[0].grain.roughness).toBe(0.7)
     expect(out.seed).toBe(7)
-    expect(out.table).toEqual(r.table)
+    expect(out.tables).toEqual(r.tables)
     expect(out.layers[0].exposure).toBe(r.layers[0].exposure)
     expect(out).not.toBe(r)
   })

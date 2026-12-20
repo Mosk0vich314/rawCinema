@@ -37,12 +37,18 @@ export interface LayerParams {
   vignette: { amount: number; midpoint: number; feather: number; roundness: number }
 }
 
+export interface RecipeTable {
+  table: RgbTable
+  amount: number
+  /** Number of layers drawn before this table (0: before every layer; layers.length or more: after all of them). */
+  after: number
+}
+
 export interface RenderRecipe {
   /** Applied in array order. */
   layers: LayerParams[]
-  table: { table: RgbTable; amount: number } | null
-  /** betweenLayers: after layers[0]. */
-  tablePosition: 'afterLayers' | 'betweenLayers'
+  /** In drawing order: after never decreases along the array. */
+  tables: RecipeTable[]
   seed: number
   baseCurveEnabled: boolean
 }

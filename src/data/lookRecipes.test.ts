@@ -57,7 +57,7 @@ describe('createLookRecipes', () => {
     const got = await createLookRecipes().get(look('a'))
     expect(got.notes).toEqual([MISSING_PROFILE])
     expect(got.recipe.layers).toHaveLength(1)
-    expect(got.recipe.table).toBeNull()
+    expect(got.recipe.tables).toEqual([])
   })
 
   it('notes a table with codes the renderer does not know and renders without the table', async () => {
@@ -65,7 +65,7 @@ describe('createLookRecipes', () => {
     const got = await createLookRecipes().get(look('a'))
     expect(got.notes).toEqual([UNSUPPORTED_TABLE])
     expect(got.recipe.layers).toHaveLength(2)
-    expect(got.recipe.table).toBeNull()
+    expect(got.recipe.tables).toEqual([])
   })
 
   it('notes a corrupt table and renders the look without its film profile', async () => {
@@ -73,7 +73,7 @@ describe('createLookRecipes', () => {
     const got = await createLookRecipes().get(look('a'))
     expect(got.notes).toEqual([CORRUPT_TABLE])
     expect(got.recipe.layers).toHaveLength(1)
-    expect(got.recipe.table).toBeNull()
+    expect(got.recipe.tables).toEqual([])
   })
 
   it('gives a look with a readable table its layers and table and no note', async () => {
@@ -81,7 +81,7 @@ describe('createLookRecipes', () => {
     const got = await createLookRecipes().get(look('a'))
     expect(got.notes).toEqual([])
     expect(got.recipe.layers).toHaveLength(2)
-    expect(got.recipe.table?.amount).toBe(1)
+    expect(got.recipe.tables[0]?.amount).toBe(1)
   })
 
   it('reads the profile from the store once for the same look', async () => {
@@ -163,7 +163,7 @@ describe('createDraftRecipes', () => {
     expect(spy).toHaveBeenCalledTimes(1)
     expect(decodeRgbTable).toHaveBeenCalledTimes(1)
     expect(first.recipe.layers[0].exposure).not.toBe(second.recipe.layers[0].exposure)
-    expect(second.recipe.table?.table).toBe(first.recipe.table?.table)
+    expect(second.recipe.tables[0]?.table).toBe(first.recipe.tables[0]?.table)
     expect(second.notes).toEqual([])
   })
 
@@ -179,7 +179,7 @@ describe('createDraftRecipes', () => {
     const got = await createDraftRecipes().get(look('draft', { profileUuid: 'unknown' }))
     expect(got.notes).toEqual([MISSING_PROFILE])
     expect(got.recipe.layers).toHaveLength(1)
-    expect(got.recipe.table).toBeNull()
+    expect(got.recipe.tables).toEqual([])
   })
 
   it('reads the new profile when the profile uuid changes', async () => {
@@ -208,7 +208,7 @@ describe('createDraftRecipes', () => {
     const recipes = createDraftRecipes()
     const unsupported = await recipes.get(look('draft', { profileUuid: 'P1' }))
     expect(unsupported.notes).toEqual([UNSUPPORTED_TABLE])
-    expect(unsupported.recipe.table).toBeNull()
+    expect(unsupported.recipe.tables).toEqual([])
     const corrupt = await recipes.get(look('draft', { profileUuid: 'P2' }))
     expect(corrupt.notes).toEqual([CORRUPT_TABLE])
     expect(corrupt.recipe.layers).toHaveLength(1)
