@@ -1,0 +1,348 @@
+/*
+ * The fotogramma's screen, "la moviola" (variant B of docs/design/stage4/10-fotogramma.html), in the sala's "Sala buia"
+ * look (the --sala-* variables of ../sala/sala.css). In the sala the column is .moviola-top, the photo inside
+ * .frame-wrap and .moviola, whose panel is then the only part that scrolls; "Esporta" and the export's status stay at
+ * the bottom. No animation: nothing here moves by itself.
+ */
+
+.moviola,
+.moviola-top {
+  --moviola-rule: #1f1d19;
+  --moviola-edge: #26231d;
+  --moviola-seg: #3a3528;
+  --moviola-seg-on: #2a2418;
+  --moviola-track-on: #6b5527;
+  --moviola-outline: #6b665c;
+}
+
+.moviola-top {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  font-size: 13px;
+}
+
+.moviola-top > :first-child {
+  justify-self: start;
+}
+
+.moviola-title {
+  margin: 0;
+  font: 400 15px/1.2 var(--sala-serif);
+  letter-spacing: 0.12em;
+}
+
+/* The top bar sits among the sala's rows and takes its button style; outside the sala it styles its own. */
+.moviola-top button,
+.moviola button {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.moviola button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.moviola-top button:focus-visible,
+.moviola button:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: -2px;
+}
+
+.moviola {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  background: var(--sala-bg);
+  color: var(--sala-text);
+  font-family: var(--sala-sans);
+}
+
+.moviola > * {
+  flex: none;
+}
+
+/* The sala gives its children flex: none; the moviola takes the height left under the photo. */
+.sala > .moviola {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+/*
+ * The gates: one per format, between two rows of sprocket holes drawn as the film strip's (.sala-strip). All six fit
+ * the width of a 360 px screen (about 54 px each): each is at least 44 px wide and at most the sketch's 78 px.
+ */
+.moviola-gates {
+  display: flex;
+  justify-content: center;
+  gap: 5px;
+  padding: 16px 6px 14px;
+  background-color: var(--sala-strip-bg);
+  background-image:
+    repeating-linear-gradient(90deg, transparent 0 6px, #2b2b2b 6px 14px, transparent 14px 18px),
+    repeating-linear-gradient(90deg, transparent 0 6px, #2b2b2b 6px 14px, transparent 14px 18px);
+  background-size: auto 8px;
+  background-repeat: repeat-x;
+  background-position: 0 3px, 0 calc(100% - 3px);
+}
+
+.moviola .moviola-gate {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 44px;
+  max-width: 78px;
+  min-height: 58px;
+  padding: 4px 0;
+  border: 1px solid var(--moviola-edge);
+  border-radius: 2px;
+  background: #000;
+  color: var(--sala-muted);
+  font-size: 12px;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.moviola-gate-shape {
+  display: block;
+  box-sizing: border-box;
+  border: 1.5px solid var(--moviola-outline);
+  border-radius: 1px;
+}
+
+.moviola .moviola-gate[aria-checked='true'] {
+  border-color: var(--sala-accent);
+  color: var(--sala-accent);
+}
+
+.moviola-gate[aria-checked='true'] .moviola-gate-shape {
+  border-color: var(--sala-accent);
+  background: rgba(201, 163, 90, 0.18);
+}
+
+/* "Originale" is the longest name (about 50 px at 12 px): it may use the gate's whole width. */
+.moviola-gate-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.moviola-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 4px 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The position of the cut: name, then the slider. */
+.moviola-position {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--moviola-rule);
+  font-size: 14px;
+}
+
+.moviola-position span {
+  flex: none;
+}
+
+.moviola-position input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  margin: 0;
+  accent-color: var(--sala-accent);
+}
+
+.moviola-position input:focus-visible {
+  outline: 2px solid var(--sala-accent);
+  outline-offset: -2px;
+}
+
+/* A switch: the name on the left, a filled track with a knob on the right. */
+.moviola .moviola-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 0;
+  border-bottom: 1px solid var(--moviola-rule);
+  font-size: 14px;
+  text-align: left;
+}
+
+.moviola-switch-track {
+  position: relative;
+  flex: none;
+  width: 38px;
+  height: 22px;
+  border-radius: 11px;
+  background: #2b2823;
+}
+
+.moviola-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--sala-muted);
+}
+
+.moviola-switch[aria-checked='true'] .moviola-switch-track {
+  background: var(--moviola-track-on);
+}
+
+.moviola-switch[aria-checked='true'] .moviola-switch-track::after {
+  left: 19px;
+  background: var(--sala-accent);
+}
+
+.moviola-hint {
+  margin: 6px 0 2px;
+  font-size: 12px;
+  color: var(--sala-muted);
+}
+
+/* The sizes: a segmented row. */
+.moviola-sizes {
+  display: flex;
+  margin: 12px 0 0;
+  overflow: hidden;
+  border: 1px solid var(--moviola-seg);
+  border-radius: 4px;
+}
+
+.moviola .moviola-size {
+  flex: 1 1 0;
+  padding: 0;
+  font-size: 13px;
+  color: var(--sala-muted);
+}
+
+.moviola .moviola-size + .moviola-size {
+  border-left: 1px solid var(--moviola-seg);
+}
+
+.moviola .moviola-size[aria-checked='true'] {
+  background: var(--moviola-seg-on);
+  color: var(--sala-accent);
+}
+
+.moviola-file {
+  margin: 6px 0 4px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--sala-muted);
+}
+
+/* "Esporta" and the export's status, above the system's gesture bar. */
+.moviola-bottom {
+  padding: 4px 16px calc(10px + env(safe-area-inset-bottom, 0px));
+  border-top: 1px solid var(--sala-line);
+}
+
+.moviola-bottom > .sala-status {
+  padding: 4px 0 6px;
+}
+
+/* The sala's outlined action ("Condividi il JPEG") takes the moviola's width here. */
+.moviola .moviola-bottom .sala-action {
+  width: 100%;
+  margin: 4px 0 0;
+}
+
+.moviola .moviola-export {
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  margin-top: 6px;
+  border-radius: 4px;
+  background: var(--sala-accent);
+  color: #14110b;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.moviola .moviola-export:focus-visible {
+  outline: 2px solid var(--sala-text);
+  outline-offset: 2px;
+}
+
+/*
+ * The stage (FrameStage.tsx): black, of the file's shape, at most --frame-max high and centred; the photo fills the
+ * picture's rectangle (PhotoStage's .sala-photo and .sala-frame then take the rectangle's size instead of their own
+ * cap); the caption is sized in container units of the stage's width, as the export sizes it in the file's width.
+ */
+.frame-wrap {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  max-height: var(--frame-max, 44dvh);
+  overflow: hidden;
+  background: var(--sala-bg);
+}
+
+.frame-stage {
+  position: relative;
+  width: min(100%, calc(var(--frame-max, 44dvh) * var(--frame-aspect, 1.3333)));
+  overflow: hidden;
+  background: #000;
+  container-type: inline-size;
+}
+
+.frame-picture {
+  position: absolute;
+  display: flex;
+}
+
+.frame-picture > .sala-photo {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+}
+
+.frame-picture .sala-frame {
+  width: 100%;
+  height: 100%;
+}
+
+.frame-caption {
+  position: absolute;
+  display: flex;
+  justify-content: center;
+  overflow: hidden;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* The letter spacing follows the text after its last letter too: the same space on the left centres the ink. */
+.frame-caption span {
+  flex: none;
+  padding-left: 0.22em;
+  line-height: 1;
+  font-family: var(--sala-serif);
+  font-size: var(--frame-text);
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: #d8d4cc;
+}
