@@ -1,6 +1,6 @@
 # Developed photos as input (JPEG and the preview inside a DNG): design
 
-Date: 2026-12-20. Status: proposed, awaiting the user's approval.
+Date: 2026-12-20. Status: approved by the user on 2026-12-20.
 
 ## Intent
 
@@ -118,8 +118,9 @@ tested with synthetic files built in the test.
   - preview: "Questo DNG non si può ancora decodificare: uso l'anteprima JPEG che contiene. I look sono pensati per i
     RAW, qui la resa è indicativa."
   - reduced: "La foto supera i 60 megapixel: è stata ridotta a <width>x<height>."
-- Banco, Luce section (it is told the photo's source): for a developed photo, under the disabled white-balance sliders the hint reads "Il bianco di una foto già sviluppata è
-  deciso nel file" instead of "Serve il profilo della fotocamera".
+- Banco, Luce section (it is told the photo's source): for a developed photo, under the disabled white-balance
+  sliders the hint reads "Il bianco di una foto già sviluppata è deciso nel file" instead of "Serve il profilo della
+  fotocamera".
 - Start screen hint "dalla galleria, in formato ARW" becomes "dalla galleria: RAW o JPEG". The file input's label
   "File RAW da aprire" becomes "Foto da aprire". The failure message becomes "Non riesco ad aprire questo file.
   Scegli un RAW della fotocamera o una JPEG."
