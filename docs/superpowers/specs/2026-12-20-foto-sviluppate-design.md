@@ -64,16 +64,20 @@ looks at the first bytes:
   the error.
 
 The result is today's `RawImage` plus a field `source: 'raw' | 'developed' | 'preview'` ('preview': the developed
-picture taken from inside a DNG) and `reducedBy` (1 when not reduced). The session keeps the source in `Photo` and
-passes it to every later decode of the same photo (the export, the preview rebuilt after an export): with `source`
-given, `decodePhoto` takes that path only and never falls back, so that an export cannot quietly come from another
-source than the one on screen. For a developed image `neutral` is [1, 1, 1], `rgbCam` null, `crop` the whole image,
-`model`, `lens` and `iso` empty or zero.
+picture taken from inside a DNG), `reducedBy` (1 when not reduced), `reduction` (why: `'megapixels'` or `'side'`,
+null when not reduced), `space` (the colour space the picture was converted to, null for a RAW) and `full` (the
+upright size a full-size decode gives, after reduction, which the card quotes). The session keeps the source in
+`Photo` and passes it to every later decode of the same photo (the export, the preview rebuilt after an export):
+with `source` given, `decodePhoto` takes that path only and never falls back, so that an export cannot quietly come
+from another source than the one on screen. For a developed image `neutral` is [1, 1, 1], `rgbCam` null, `crop` the
+whole image, `model`, `lens` and `iso` empty or zero.
 
 ### The developed path
 
 - Decoding is the browser's (`createImageBitmap`), with the file's own orientation applied. The preview from a DNG
-  has no EXIF of its own: the DNG's Orientation tag is applied instead.
+  may carry an EXIF block of its own: then its own Orientation applies (an Orientation stored as SHORT or LONG is read),
+  and the DNG's Orientation tag is used only when the preview has none.
+- Transparency (a PNG or WebP with an alpha channel) is flattened onto white before the pixels are read back.
 - Colour: the pixels are read back from a 2D canvas created in the Display P3 colour space, so the browser itself
   converts from whatever profile the file embeds (Samsung's, sRGB, none) into one known space, and colours outside
   sRGB survive. No ICC profile is parsed by the app. Where the browser gives only an sRGB canvas, sRGB is used. Both
@@ -94,7 +98,14 @@ source than the one on screen. For a developed image `neutral` is [1, 1, 1], `rg
 - Size limit (Claude's call): up to 60 megapixels a developed photo is used at its own size (this covers the 50 MP
   mode and the Expert RAW preview). A larger one (the 200 MP mode) is reduced by the smallest whole factor that brings
   it under the limit, and the app says so. For a JPEG the size is read from its frame header before decoding, so the
-  browser is asked for the reduced size directly; for other formats it is known only after decoding.
+  browser is asked for the reduced size directly; for other formats it is known only after decoding. The longer side
+  also has a limit, 16384 (`DEVELOPED_MAX_SIDE`), because the renderer refuses an image larger than the GPU's maximum
+  texture size: a 17000x3500 picture (59.5 MP) is reduced by 2 though it is under the pixel limit, and the note then
+  says it is too wide for the graphics.
+- Ceiling: a JPEG whose frame header declares more than 250 megapixels (`DEVELOPED_CEILING_PIXELS`) is refused with a
+  decode error before the browser is asked to decode it. The phone's 200 MP mode (16320x12240) passes.
+- The export checks that its full-size decode is in the colour space the preview was converted to (the camera of a
+  developed photo records it) and fails otherwise, instead of rendering with the wrong matrix.
 - Memory: at 50 megapixels the 16-bit image is about 300 MB, beside a 200 MB bitmap while converting, against about
   156 MB for an ARW. Whether the phone holds that is unmeasured. If it does not, the limit is lowered; uploading 8-bit
   pixels and linearising in the shader would halve it but touches the shaders the RAW path shares, and is left out.
@@ -117,7 +128,8 @@ tested with synthetic files built in the test.
   - developed: "Foto già sviluppata (JPEG): i look sono pensati per i RAW, qui la resa è indicativa."
   - preview: "Questo DNG non si può ancora decodificare: uso l'anteprima JPEG che contiene. I look sono pensati per i
     RAW, qui la resa è indicativa."
-  - reduced: "La foto supera i 60 megapixel: è stata ridotta a <width>x<height>."
+  - reduced: "La foto supera i 60 megapixel: è stata ridotta a <width>x<height>."; when only the side limit applied:
+    "La foto è troppo larga per la grafica: è stata ridotta a <width>x<height>."
 - Banco, Luce section (it is told the photo's source): for a developed photo, under the disabled white-balance
   sliders the hint reads "Il bianco di una foto già sviluppata è deciso nel file" instead of "Serve il profilo della
   fotocamera".

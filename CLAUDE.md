@@ -42,7 +42,7 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
 - Layout: `src/domain` (pure logic: `crs` XMP and RNI colour-table parsing, `dcp` camera profile, `recipe` slider
   and curve maths, `look`, `compare` colour-difference measures; a render recipe holds a list of layers and a list of
   colour tables, each placed after a number of layers, and `stackRecipes` in `recipe/variants.ts` draws a second
-  recipe after the first), `src/engine` (rendering; `decode` LibRaw,
+  recipe after the first), `src/engine` (rendering; `decode` LibRaw and the developed path (`decodePhoto`),
   `gl` WebGL2 passes and shaders, `export` tiled full-resolution JPEG; every constant approximating an Adobe slider
   lives in `src/engine/tuning.ts`; `thumb` the strip frames: area-averaged reduced copy of the photo, frame order
   around the centre with the provisional cap `FRAME_CAP`, and the background strip renderer in its own WebGL context,
@@ -277,9 +277,13 @@ is parsed by the app. The 8-bit values are linearised through the sRGB curve int
 ProPhoto with the flag `developed: true`, and the renderer applies no base curve when it is set. A DNG preview that
 carries its own EXIF orientation keeps it, and the DNG's Orientation tag is used only when the preview has none;
 transparent pixels are flattened onto white. `decodeDeveloped` needs the main thread (an image element gives the
-upright size). Up to 60 megapixels (`DEVELOPED_MAX_PIXELS`) a photo keeps its size; a larger one is reduced by a whole
-factor and the card says so (the engine tests cover the reduction with a 10001x6000 picture). The card also says that
-the look is indicative, and the banco's Luce section says that the white of a developed photo is decided in the file.
+upright size). Up to 60 megapixels (`DEVELOPED_MAX_PIXELS`) and 16384 pixels on the longer side
+(`DEVELOPED_MAX_SIDE`, the GPU's texture limit) a photo keeps its size; a larger one is reduced by a whole factor and
+the card says so, with its own sentence when only the side was too long (the unit tests cover the reduction). A JPEG
+that declares more than 250 megapixels (`DEVELOPED_CEILING_PIXELS`) is refused before the browser decodes it; the
+phone's 200 MP mode passes. The export fails if its decode is in another colour space than the preview's. The card
+also says that the look is indicative, and the banco's Luce section says that the white of a developed photo is decided
+in the file.
 
 Limits: the looks were made for RAW files, so on a developed photo their result is indicative; the source has 8 bits,
 so lifted shadows show steps sooner; there is no white balance for these photos (no camera profile, no as-shot
