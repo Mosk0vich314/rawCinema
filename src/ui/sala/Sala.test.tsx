@@ -144,6 +144,7 @@ beforeEach(async () => {
     isContextLost: vi.fn(() => false),
     onContextRestored: vi.fn(),
     destroy: vi.fn(),
+    setCrop: vi.fn(),
   }
   vi.mocked(createRenderer)
     .mockReset()

@@ -78,6 +78,11 @@ export interface Renderer {
    * after a context loss the image then cannot come back and render() throws ContextLost.
    */
   setImage(img: SourceImage, options?: { keepData?: boolean }): void
+  /**
+   * Changes the framing the vignette is centred on (image pixels, inside the image), keeping the uploaded image and the
+   * blurred maps, which do not depend on it. Throws before setImage; a restored context keeps the last crop set.
+   */
+  setCrop(crop: Crop): void
   /** null: identity matrix and no hue/saturation map (wrong colours). An empty hueSat: the matrix alone. */
   setCamera(t: CameraTransform | null): void
   setRecipe(r: RenderRecipe): void
@@ -224,6 +229,13 @@ type Area = Pick<RenderView, 'x' | 'y' | 'width' | 'height'>
 function mapSize(img: { width: number; height: number }, longEdge: number): [number, number] {
   const scale = Math.min(1, longEdge / Math.max(img.width, img.height))
   return [Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale))]
+}
+
+function checkCrop(crop: Crop, img: { width: number; height: number }): void {
+  const { left, top, width, height } = crop
+  if (width <= 0 || height <= 0 || left < 0 || top < 0 || left + width > img.width || top + height > img.height) {
+    throw new Error(`crop ${JSON.stringify(crop)} lies outside the ${img.width}x${img.height} image`)
+  }
 }
 
 export function createRenderer(canvas: AnyCanvas): Renderer {
@@ -582,14 +594,19 @@ export function createRenderer(canvas: AnyCanvas): Renderer {
       const max = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number
       if (img.width > max || img.height > max) throw new Error(`image ${img.width}x${img.height} exceeds the GPU limit of ${max}`)
       const crop = img.crop ?? { left: 0, top: 0, width: img.width, height: img.height }
-      if (crop.width <= 0 || crop.height <= 0 || crop.left < 0 || crop.top < 0 || crop.left + crop.width > img.width || crop.top + crop.height > img.height) {
-        throw new Error(`crop ${JSON.stringify(crop)} lies outside the ${img.width}x${img.height} image`)
-      }
+      checkCrop(crop, img)
       image = { width: img.width, height: img.height, crop, data: img.data }
       generation++
       deleteMaps()
       uploadImage()
       if (options?.keepData === false) image.data = null
+    },
+
+    setCrop(crop) {
+      if (!image) throw new Error('setCrop() before setImage()')
+      checkCrop(crop, image)
+      // Only the finish pass reads the crop: no upload, and the maps (keyed on the image, camera and base pass) stay.
+      image.crop = { ...crop }
     },
 
     setCamera(t) {

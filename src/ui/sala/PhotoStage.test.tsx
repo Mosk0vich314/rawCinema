@@ -34,6 +34,8 @@ function fakeSession(): PhotoSession {
     exportJpeg: vi.fn(),
     shareAgain: vi.fn(),
     onRestored: vi.fn(),
+    area: null,
+    setArea: vi.fn(),
   }
 }
 
@@ -231,5 +233,84 @@ describe('PhotoStage', () => {
     calls = []
     act(() => restored())
     expect(calls).toEqual(['draw original'])
+  })
+})
+
+describe('PhotoStage in the moviola', () => {
+  const frame = () => document.querySelector<HTMLElement>('.sala-frame')!
+
+  // jsdom has no PointerEvent: fireEvent would make plain events without coordinates or pointer id.
+  class PointerEventStub extends MouseEvent {
+    pointerId: number
+    constructor(type: string, init: PointerEventInit = {}) {
+      super(type, init)
+      this.pointerId = init.pointerId ?? 0
+    }
+  }
+  const hadPointerEvent = 'PointerEvent' in window
+  beforeAll(() => {
+    if (!hadPointerEvent) Object.assign(window, { PointerEvent: PointerEventStub })
+  })
+  afterAll(() => {
+    if (!hadPointerEvent) Reflect.deleteProperty(window, 'PointerEvent')
+  })
+
+  it('shows nothing on a press when the press is disabled', () => {
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} pressDisabled />)
+    calls = []
+    fireEvent.pointerDown(frame())
+    fireEvent.pointerUp(frame())
+    expect(calls).toEqual([])
+    expect(screen.queryByText('Originale')).not.toBeInTheDocument()
+  })
+
+  it('reports the movement between pointer events with the photo\'s size until the pointer is lifted or cancelled', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect)
+    const onDrag = vi.fn()
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} pressDisabled onDrag={onDrag} />)
+    const size = { width: 300, height: 200 }
+    for (const end of [fireEvent.pointerUp, fireEvent.pointerCancel]) {
+      onDrag.mockClear()
+      fireEvent.pointerDown(frame(), { pointerId: 1, clientX: 10, clientY: 20 })
+      fireEvent.pointerMove(frame(), { pointerId: 1, clientX: 15, clientY: 22 })
+      fireEvent.pointerMove(frame(), { pointerId: 1, clientX: 12, clientY: 30 })
+      end(frame(), { pointerId: 1, clientX: 12, clientY: 30 })
+      fireEvent.pointerMove(frame(), { pointerId: 1, clientX: 40, clientY: 40 })
+      expect(onDrag.mock.calls).toEqual([
+        [5, 2, size],
+        [-3, 8, size],
+      ])
+    }
+  })
+
+  it('reports no movement without a press first', () => {
+    const onDrag = vi.fn()
+    render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} onDrag={onDrag} />)
+    fireEvent.pointerMove(frame(), { pointerId: 1, clientX: 15, clientY: 22 })
+    expect(onDrag).not.toHaveBeenCalled()
+  })
+
+  it('lets the browser scroll only across the axis of the drag', () => {
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} onDrag={vi.fn()} dragAxis="x" />)
+    expect(frame().style.touchAction).toBe('pan-y')
+    rerender(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} onDrag={vi.fn()} dragAxis="y" />)
+    expect(frame().style.touchAction).toBe('pan-x')
+    rerender(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} onDrag={vi.fn()} />)
+    expect(frame().style.touchAction).toBe('none')
+  })
+
+  it('draws again once per animation frame when the area changes, without a dip, and takes its shape', () => {
+    const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
+    calls = []
+    const wide = { left: 0, top: 1, width: 4, height: 2 }
+    rerender(<PhotoStage session={{ ...session, area: { left: 0, top: 0, width: 4, height: 2 } }} recipe={first} dipKey={key(first)} original={original} />)
+    rerender(<PhotoStage session={{ ...session, area: wide }} recipe={first} dipKey={key(first)} original={original} />)
+    expect(calls).toEqual([])
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual(['draw first'])
+    expect(dips()).toHaveLength(0)
+    expect(frame().style.getPropertyValue('--sala-aspect')).toBe('2')
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual(['draw first'])
   })
 })

@@ -13,6 +13,7 @@ import { developedCamera } from '../../domain/photo/developed'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import type { RawImage } from '../../engine/decode/decoder'
 import { decodePhoto, type DecodedPhoto, type PhotoSource } from '../../engine/decode/decodePhoto'
+import type { Crop } from '../../engine/decode/orient'
 import { exportJpeg } from '../../engine/export/exportJpeg'
 import { exportFileName } from '../../engine/export/tiles'
 import { createRenderer, type Renderer } from '../../engine/gl/renderer'
@@ -75,6 +76,8 @@ export interface PhotoSession {
   whiteBalance: WhiteBalance | null
   /** The camera transform in use (as shot or for the chosen white balance), for the strip. */
   camera: CameraTransform | null
+  /** The area of the preview image that draw renders, in preview pixels; null: the camera's framing. */
+  area: Crop | null
   /** A JPEG the share sheet refused to open without a fresh tap. */
   toShare: File | null
   /** A new key mounts a new canvas (the old context is lost on purpose before an export). */
@@ -83,7 +86,12 @@ export interface PhotoSession {
   open(file: File): Promise<void>
   /** Sets the photo's white balance (null: as shot) and gives the renderer the matching camera; the caller redraws. No-op without a camera profile. */
   setWhiteBalance(wb: WhiteBalance | null): void
-  /** Draws the framing with this recipe at the canvas's width; no-op without a photo. */
+  /**
+   * Sets the area draw renders (null: the camera's framing) and centres the renderer's vignette on it; the caller
+   * redraws. A new photo starts at null; the preview rebuilt after an export keeps the area.
+   */
+  setArea(area: Crop | null): void
+  /** Draws the area (the camera's framing by default) with this recipe at the canvas's width; no-op without a photo. */
   draw(recipe: RenderRecipe): void
   /**
    * beforeDecode runs after the preview is destroyed and before the full-size decode; afterRestore once the preview is
@@ -170,6 +178,9 @@ export function usePhotoSession(): PhotoSession {
   /** The chosen white balance with its transform, mirrored in `chosen` for rendering; null: as shot. */
   const chosenRef = useRef<{ wb: WhiteBalance; camera: CameraTransform } | null>(null)
   const [chosen, setChosen] = useState<{ wb: WhiteBalance; camera: CameraTransform } | null>(null)
+  /** The area draw renders, mirrored in `area` for rendering; null: the preview's own framing. */
+  const areaRef = useRef<Crop | null>(null)
+  const [area, setAreaState] = useState<Crop | null>(null)
   const [photo, setPhoto] = useState<Photo | null>(null)
   const [preview, setPreview] = useState<RawImage | null>(null)
   const [busy, setBusy] = useState<'open' | 'export' | null>(null)
@@ -179,14 +190,14 @@ export function usePhotoSession(): PhotoSession {
   const [exported, setExported] = useState<string | null>(null)
   const [toShare, setToShare] = useState<File | null>(null)
 
-  /** Renders the camera's framing of the half-size image at the width of the screen. */
+  /** Renders the area (the camera's framing by default) of the half-size image at the width of the screen. */
   function draw(recipe: RenderRecipe): void {
     const renderer = rendererRef.current
     const image = previewRef.current
     if (!renderer || !image) return
     try {
       renderer.setRecipe(recipe)
-      const { left, top, width, height } = image.crop
+      const { left, top, width, height } = areaRef.current ?? image.crop
       const cssWidth = canvasRef.current?.clientWidth || window.innerWidth || width
       const outWidth = Math.max(1, Math.min(width, Math.round(cssWidth * (window.devicePixelRatio || 1))))
       const outHeight = Math.max(1, Math.round((outWidth * height) / width))
@@ -222,8 +233,13 @@ export function usePhotoSession(): PhotoSession {
     }
     renderer.setImage(image)
     renderer.setCamera(camera.camera)
-    // Only once the renderer holds the new photo: a failed open leaves the old photo with its own basis.
+    // The preview rebuilt for the open photo (known given) keeps its area; a new photo starts on its own framing.
+    const kept = known ? areaRef.current : null
+    if (kept) renderer.setCrop(kept)
+    // Only once the renderer holds the new photo: a failed open leaves the old photo with its own basis and area.
     basisRef.current = basis
+    areaRef.current = kept
+    setAreaState(kept)
     previewRef.current = image
     setPreview(image)
     return camera
@@ -255,6 +271,19 @@ export function usePhotoSession(): PhotoSession {
       chosenRef.current = next
       setChosen(next)
       rendererRef.current?.setCamera(next?.camera ?? basis.asShotCamera)
+    } catch (e) {
+      setError(messageOf(e))
+    }
+  }
+
+  function setArea(next: Crop | null): void {
+    const renderer = rendererRef.current
+    const image = previewRef.current
+    try {
+      // While an export runs there is no preview: the rebuilt one takes the area.
+      if (renderer && image) renderer.setCrop(next ?? image.crop)
+      areaRef.current = next
+      setAreaState(next)
     } catch (e) {
       setError(messageOf(e))
     }
@@ -339,11 +368,13 @@ export function usePhotoSession(): PhotoSession {
     exported,
     whiteBalance: chosen?.wb ?? null,
     camera: chosen?.camera ?? photo?.camera ?? null,
+    area,
     toShare,
     canvasKey,
     canvasRef,
     open,
     setWhiteBalance,
+    setArea,
     draw,
     exportJpeg: exportPhoto,
     shareAgain,

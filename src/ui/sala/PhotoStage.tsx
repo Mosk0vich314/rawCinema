@@ -1,8 +1,8 @@
-// The large photo of the sala: the session's canvas, the "dip" that reveals a new look over the old one, and the
-// press that shows the photo without a look.
+// The large photo of the sala: the session's canvas, the "dip" that reveals a new look over the old one, the press
+// that shows the photo without a look, and the drag that moves the moviola's picture.
 
 import { useEffect, useRef, useState } from 'react'
-import type { CSSProperties } from 'react'
+import type { CSSProperties, PointerEvent } from 'react'
 import type { RenderRecipe } from '../../domain/recipe/layer'
 import type { RawImage } from '../../engine/decode/decoder'
 import type { PhotoSession } from './usePhotoSession'
@@ -21,8 +21,11 @@ const reducedMotion = (): boolean => window.matchMedia?.('(prefers-reduced-motio
  * compare's recipe is drawn and its label shows (by default original, "Originale"); on release, cancel or leave,
  * recipe is drawn again, without a dip. When the session's WebGL context comes back, what should be on screen is drawn
  * again (compare's recipe while pressed, else recipe), and so it is when the session's camera changes under the same
- * photo (the white balance moved), at most once per animation frame. maxHeight (a CSS length, default 50dvh) caps the
- * photo's height.
+ * photo (the white balance moved), or the session's area changes (the canvas then takes the area's shape; a dip in
+ * progress ends), at most once per animation frame. maxHeight (a CSS length, default 50dvh) caps the photo's height.
+ * pressDisabled: a press shows nothing. onDrag: each pointer movement after a press, in CSS pixels, with the photo's
+ * displayed size, until the pointer is lifted, cancelled or leaves (the pointer is captured, so it leaves only once
+ * lifted); the browser then scrolls only across dragAxis (along neither axis without one).
  */
 export function PhotoStage({
   session,
@@ -31,6 +34,9 @@ export function PhotoStage({
   original,
   compare,
   maxHeight = '50dvh',
+  pressDisabled = false,
+  onDrag,
+  dragAxis,
 }: {
   session: PhotoSession
   recipe: RenderRecipe
@@ -41,6 +47,12 @@ export function PhotoStage({
   compare?: { recipe: RenderRecipe; label: string }
   /** CSS length for --sala-photo-max, the photo's greatest height. */
   maxHeight?: string
+  /** No comparison on press. */
+  pressDisabled?: boolean
+  /** Pointer movement since the last event, in CSS pixels, with the photo's displayed size. */
+  onDrag?: (dx: number, dy: number, size: { width: number; height: number }) => void
+  /** The axis the drag moves along; the browser keeps scrolling across it. */
+  dragAxis?: 'x' | 'y'
 }) {
   const pressedRecipe = compare?.recipe ?? original
   const pressedLabel = compare?.label ?? 'Originale'
@@ -57,9 +69,11 @@ export function PhotoStage({
   latestRef.current = { recipe, pressedRecipe }
   const redraw = () => session.draw(pressedRef.current ? latestRef.current.pressedRecipe : latestRef.current.recipe)
   session.onRestored(redraw)
-  /** The camera and preview last seen, and the animation frame of a redraw for a new camera (0: none waits). */
-  const cameraRef = useRef({ camera: session.camera, preview })
-  const cameraFrameRef = useRef(0)
+  /** The camera, area and preview last seen, and the animation frame of a redraw for a new camera or area (0: none). */
+  const seenRef = useRef({ camera: session.camera, area: session.area, preview })
+  const redrawFrameRef = useRef(0)
+  /** The pointer of a drag in progress and its last position. */
+  const dragRef = useRef<{ id: number; x: number; y: number } | null>(null)
 
   function endDip(): void {
     const dip = dipRef.current
@@ -117,23 +131,26 @@ export function PhotoStage({
   useEffect(
     () => () => {
       endDip()
-      cancelAnimationFrame(cameraFrameRef.current)
+      cancelAnimationFrame(redrawFrameRef.current)
     },
     [],
   )
 
-  // The same photo under another camera (the white balance moved): what is on screen is drawn again with it, the
-  // comparison too while the photo is pressed. A new photo is drawn by the effect below.
+  // The same photo under another camera (the white balance moved) or showing another area: what is on screen is drawn
+  // again, the comparison too while the photo is pressed. A new photo is drawn by the effect below. A dip in progress
+  // ends with a new area: its copy of the previous picture has the old shape.
   useEffect(() => {
-    const seen = cameraRef.current
-    cameraRef.current = { camera: session.camera, preview }
-    if (seen.camera === session.camera || seen.preview !== preview || !preview || cameraFrameRef.current) return
-    cameraFrameRef.current = requestAnimationFrame(() => {
-      cameraFrameRef.current = 0
+    const seen = seenRef.current
+    seenRef.current = { camera: session.camera, area: session.area, preview }
+    if ((seen.camera === session.camera && seen.area === session.area) || seen.preview !== preview || !preview) return
+    if (seen.area !== session.area) endDip()
+    if (redrawFrameRef.current) return
+    redrawFrameRef.current = requestAnimationFrame(() => {
+      redrawFrameRef.current = 0
       redraw()
     })
     // redraw reads only refs and the session's draw, which reads refs.
-  }, [session.camera, preview])
+  }, [session.camera, session.area, preview])
 
   useEffect(() => {
     if (!preview) {
@@ -163,6 +180,34 @@ export function PhotoStage({
     session.draw(pressedRecipe)
   }
 
+  function pointerDown(e: PointerEvent<HTMLDivElement>): void {
+    if (onDrag) {
+      dragRef.current = { id: e.pointerId, x: e.clientX, y: e.clientY }
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId)
+      } catch {
+        // Not an active pointer (a synthetic event): the drag works without capture.
+      }
+    }
+    if (!pressDisabled) press()
+  }
+
+  function pointerMove(e: PointerEvent<HTMLDivElement>): void {
+    const drag = dragRef.current
+    if (!drag || drag.id !== e.pointerId || !onDrag) return
+    const [dx, dy] = [e.clientX - drag.x, e.clientY - drag.y]
+    drag.x = e.clientX
+    drag.y = e.clientY
+    if (dx === 0 && dy === 0) return
+    const { width, height } = e.currentTarget.getBoundingClientRect()
+    onDrag(dx, dy, { width, height })
+  }
+
+  function pointerEnd(e: PointerEvent<HTMLDivElement>): void {
+    if (dragRef.current?.id === e.pointerId) dragRef.current = null
+    release()
+  }
+
   function release(): void {
     if (!pressedRef.current) return
     pressedRef.current = false
@@ -172,16 +217,20 @@ export function PhotoStage({
     drawnRef.current = { preview, recipe, dipKey }
   }
 
-  const aspect = preview ? preview.crop.width / preview.crop.height : 4 / 3
+  const shown = session.area ?? preview?.crop
+  const aspect = shown ? shown.width / shown.height : 4 / 3
+  // The frame's own style forbids every browser gesture; a drag along one axis gives the other back to the page.
+  const touchAction = onDrag ? (dragAxis === 'x' ? 'pan-y' : dragAxis === 'y' ? 'pan-x' : 'none') : undefined
   return (
     <div className="sala-photo" style={{ '--sala-photo-max': maxHeight } as CSSProperties}>
       <div
         className="sala-frame"
-        style={{ '--sala-aspect': aspect } as CSSProperties}
-        onPointerDown={press}
-        onPointerUp={release}
-        onPointerCancel={release}
-        onPointerLeave={release}
+        style={{ '--sala-aspect': aspect, touchAction } as CSSProperties}
+        onPointerDown={pointerDown}
+        onPointerMove={pointerMove}
+        onPointerUp={pointerEnd}
+        onPointerCancel={pointerEnd}
+        onPointerLeave={pointerEnd}
         onContextMenu={(e) => e.preventDefault()}
       >
         <canvas key={canvasKey} ref={canvasRef} className="sala-canvas" />

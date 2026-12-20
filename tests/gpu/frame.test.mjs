@@ -348,3 +348,32 @@ test('reducing a 26-megapixel image lets the page repaint while it runs', { time
     }
   })
 })
+
+test('an area framed after the upload renders as if it had been the crop of the image, also after a context loss', { timeout: 120000 }, async () => {
+  // 96 x 64 of a diagonal gradient under a one-pixel checker (detail for clarity), the area off-centre, so that a
+  // vignette centred on the whole image and one centred on the area differ.
+  const [w, h] = [96, 64]
+  const data = new Uint16Array(w * h * 3)
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++)
+      for (let c = 0; c < 3; c++) data[(y * w + x) * 3 + c] = Math.round(65535 * (0.1 + (0.5 * (x + y + 10 * c)) / (w + h + 20) + ((x + y) % 2 ? 0.05 : 0)))
+  const spec = {
+    width: w,
+    height: h,
+    data: Buffer.from(data.buffer).toString('base64'),
+    camera: 'identity',
+    layers: [{ clarity: 0.8, vignette: { amount: -1 } }],
+    area: { left: 40, top: 12, width: 48, height: 40 },
+  }
+  await withHarness(async (page) => {
+    const result = await page.evaluate((s) => window.__harness.renderWithCrop(s), spec)
+    const [before, moved, reference, afterRestore] = [result.before, result.moved, result.reference, result.afterRestore].map((b) => Buffer.from(b, 'base64'))
+    let shift = 0
+    for (let i = 0; i < before.length; i++) shift = Math.max(shift, Math.abs(before[i] - reference[i]))
+    console.log(`area framed after the upload: the vignette centred on the whole image differs by up to ${shift}`)
+    assert.ok(shift > 10, 'the vignette does not depend on the crop in this test')
+    assert.ok(moved.equals(reference), 'setCrop renders the area unlike a crop given to setImage')
+    assert.equal(result.restored, true, 'the context was not restored')
+    assert.ok(afterRestore.equals(reference), 'the restored renderer lost the crop')
+  })
+})

@@ -41,6 +41,7 @@ beforeEach(() => {
     isContextLost: vi.fn(() => false),
     onContextRestored: vi.fn(),
     destroy: vi.fn(),
+    setCrop: vi.fn(),
   }
   vi.mocked(createRenderer).mockReset().mockImplementation(() => renderer as unknown as Renderer)
   vi.mocked(decodePhoto).mockReset().mockImplementation(async () => image())

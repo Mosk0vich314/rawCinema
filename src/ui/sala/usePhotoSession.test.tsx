@@ -81,6 +81,7 @@ beforeEach(async () => {
     isContextLost: vi.fn(() => false),
     onContextRestored: vi.fn(),
     destroy: vi.fn(),
+    setCrop: vi.fn(),
   }
   vi.mocked(createRenderer).mockReset().mockImplementation(() => renderer as unknown as Renderer)
   vi.mocked(decodePhoto).mockReset().mockImplementation(async () => image())
@@ -271,6 +272,60 @@ describe('usePhotoSession developed photos', () => {
     await act(async () => session.exportJpeg(NO_LOOK.recipe, 'Look'))
     expect(vi.mocked(exportJpeg).mock.calls[0][3]).toEqual({ onProgress: expect.any(Function), source: 'raw' })
     expect(session.exported).toBe('DSC1-Look.jpg')
+  })
+})
+
+describe('usePhotoSession area', () => {
+  // The preview of image() is 8 x 6 with the framing { left: 1, top: 1, width: 4, height: 3 }; jsdom gives the canvas
+  // no width, so draw renders at the window's width, capped at the area's own width.
+  const AREA = { left: 2, top: 1, width: 4, height: 2 }
+  const lastView = () => renderer.render.mock.lastCall?.[0]
+
+  it('draws the area set, with the vignette centred on it, and the framing again once it is cleared', async () => {
+    await openPhoto()
+    expect(session.area).toBeNull()
+    act(() => session.setArea(AREA))
+    expect(session.area).toEqual(AREA)
+    expect(renderer.setCrop).toHaveBeenLastCalledWith(AREA)
+    act(() => session.draw(NO_LOOK.recipe))
+    expect(lastView()).toEqual({ x: 2, y: 1, width: 4, height: 2, outWidth: 4, outHeight: 2 })
+
+    act(() => session.setArea(null))
+    expect(session.area).toBeNull()
+    expect(renderer.setCrop).toHaveBeenLastCalledWith(image().crop)
+    act(() => session.draw(NO_LOOK.recipe))
+    expect(lastView()).toEqual({ x: 1, y: 1, width: 4, height: 3, outWidth: 4, outHeight: 3 })
+  })
+
+  it('starts another photo on its own framing', async () => {
+    await openPhoto()
+    act(() => session.setArea(AREA))
+    await openPhoto('altra-prova.ARW')
+    expect(session.area).toBeNull()
+    act(() => session.draw(NO_LOOK.recipe))
+    expect(lastView()).toMatchObject({ x: 1, y: 1, width: 4, height: 3 })
+  })
+
+  it('keeps the area on the preview rebuilt after an export, set before it is drawn', async () => {
+    await openPhoto()
+    act(() => session.setArea(AREA))
+    await act(async () => session.exportJpeg(NO_LOOK.recipe, null))
+    expect(session.area).toEqual(AREA)
+    const order = (fn: ReturnType<typeof vi.fn>) => fn.mock.invocationCallOrder.at(-1)!
+    expect(renderer.setCrop).toHaveBeenLastCalledWith(AREA)
+    expect(order(renderer.setImage)).toBeLessThan(order(renderer.setCrop))
+    expect(order(renderer.setCrop)).toBeLessThan(order(renderer.render))
+    expect(lastView()).toMatchObject({ x: 2, y: 1, width: 4, height: 2 })
+  })
+
+  it('reports a crop the renderer refuses and keeps the area it had', async () => {
+    await openPhoto()
+    renderer.setCrop.mockImplementationOnce(() => {
+      throw new Error('crop outside the image')
+    })
+    act(() => session.setArea({ left: 6, top: 0, width: 4, height: 2 }))
+    expect(session.error).toContain('crop outside the image')
+    expect(session.area).toBeNull()
   })
 })
 

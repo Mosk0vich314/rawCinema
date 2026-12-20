@@ -1201,6 +1201,66 @@ const harness = {
   },
 
   /**
+   * The framing moved after the upload (the moviola's area): a synthetic image set without a crop and rendered whole
+   * (which builds the blurred maps), its area rendered (before), then setCrop(area) and the area rendered again
+   * (moved); the same area rendered by a second renderer given the area as the crop of setImage (reference); and the
+   * first renderer's area once more after a context loss and restore (afterRestore). RGBA of each, base64.
+   */
+  async renderWithCrop(spec: Omit<ImageSpec, 'views' | 'crop'> & { area: NonNullable<ImageSpec['crop']> }): Promise<{
+    before: string
+    moved: string
+    reference: string
+    restored: boolean
+    afterRestore: string
+  }> {
+    const bytes = fromBase64(spec.data)
+    const data = new Uint16Array(bytes.buffer, 0, bytes.length / 2)
+    const { width, height, area } = spec
+    const camera = await cameraFor(spec.camera, PATCH_NEUTRAL)
+    const recipe = recipeOf(spec)
+    const view = { x: area.left, y: area.top, width: area.width, height: area.height, outWidth: area.width, outHeight: area.height }
+    const canvas = document.createElement('canvas')
+    const renderer = createRenderer(canvas)
+    const second = createRenderer(document.createElement('canvas'))
+    try {
+      renderer.setImage({ width, height, data })
+      renderer.setCamera(camera)
+      renderer.setRecipe(recipe)
+      renderer.render()
+      renderer.render(view)
+      const before = toBase64(renderer.readPixels())
+      renderer.setCrop(area)
+      renderer.render(view)
+      const moved = toBase64(renderer.readPixels())
+
+      second.setImage({ width, height, data, crop: area })
+      second.setCamera(camera)
+      second.setRecipe(recipe)
+      second.render(view)
+      const reference = toBase64(second.readPixels())
+
+      const lose = canvas.getContext('webgl2')?.getExtension('WEBGL_lose_context')
+      if (!lose) throw new Error('WEBGL_lose_context is not available')
+      const restored = new Promise<boolean>((resolve) => {
+        renderer.onContextRestored(() => resolve(true))
+        setTimeout(() => resolve(false), 10000)
+      })
+      const lost = new Promise((resolve) => canvas.addEventListener('webglcontextlost', resolve, { once: true }))
+      lose.loseContext()
+      await lost
+      // Restoring is allowed only once the lost event has been fully dispatched.
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      lose.restoreContext()
+      const didRestore = await restored
+      renderer.render(view)
+      return { before, moved, reference, restored: didRestore, afterRestore: toBase64(renderer.readPixels()) }
+    } finally {
+      renderer.destroy()
+      second.destroy()
+    }
+  },
+
+  /**
    * The film strip of a synthetic raw file (base64): decoded at half size, its framing reduced to the frame size of
    * cssHeight at dpr, and rendered by a real strip renderer through each recipe (one frame per recipe, no camera
    * profile). Returns the half-size framing, each frame's size and RGBA (drawn from its bitmap to a 2D canvas,
