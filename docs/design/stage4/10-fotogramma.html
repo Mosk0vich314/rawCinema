@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="it"><head><meta charset="utf-8"><title>rawCinema · bozzetto 10 · il fotogramma</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#17171a;color:#e8e4dc;font:15px/1.5 system-ui,"Segoe UI",sans-serif;padding:28px 24px 60px}
+h1{font-size:22px;margin:0 0 6px;font-weight:600}
+p.sub{margin:0 0 26px;color:#a9a49a;max-width:900px}
+.row{display:flex;gap:30px;flex-wrap:wrap;align-items:flex-start}
+.col{width:300px}
+.col h2{font-size:16px;margin:0 0 4px}
+.col .how{color:#a9a49a;font-size:13px;min-height:118px;margin:0 0 10px}
+.ph{width:300px;height:620px;background:#0b0b0c;border-radius:26px;border:2px solid #333;overflow:hidden;display:flex;flex-direction:column;position:relative}
+.serif{font-family:Georgia,"Times New Roman",serif}
+.amber{color:#c9a35a}.dim{color:#8d887e}
+.top{height:40px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 18px;font-size:12px;letter-spacing:.3em;color:#8d887e}
+.photo{flex:none;aspect-ratio:4/3;background:linear-gradient(160deg,#3b4a5a 0%,#8a7a62 45%,#c9a777 70%,#2a2420 100%)}
+.perf{height:12px;flex:none;background:repeating-linear-gradient(90deg,transparent 0 6px,#2b2b2b 6px 14px,transparent 14px 18px) center/auto 7px repeat-x}
+.stripe{flex:none;background:#050505}
+.fr{display:flex;gap:6px;padding:0 8px;justify-content:center}
+.fr i{width:84px;height:63px;border-radius:2px;flex:none;background:linear-gradient(160deg,#3b4a5a 0%,#8a7a62 45%,#c9a777 70%,#2a2420 100%);filter:saturate(.7)}
+.fr i.on{outline:2px solid #c9a35a;filter:none}
+.card{flex:1;padding:14px 18px;min-height:0}
+.card .t{font-size:22px;line-height:1.15}
+.card .m{font-size:12px;color:#8d887e;letter-spacing:.06em;margin-top:4px}
+.bottom{flex:none;border-top:1px solid #26231d;display:flex;justify-content:space-between;padding:14px 18px;font-size:14px}
+
+.col .how{min-height:138px}
+.photo{position:relative}
+.cut{position:absolute;left:0;right:0;background:rgba(0,0,0,.62)}
+.barred{flex:none;aspect-ratio:4/3;background:#000;display:flex;flex-direction:column;justify-content:center;position:relative}
+.barred .pic{height:55.8%;background:linear-gradient(160deg,#3b4a5a 0%,#8a7a62 45%,#c9a777 70%,#2a2420 100%)}
+.cap{position:absolute;left:0;right:0;bottom:7%;text-align:center;font:12px Georgia,serif;letter-spacing:.22em;color:#d8d4cc}
+.fms{display:flex;gap:10px;align-items:flex-end;justify-content:space-between;padding:10px 2px 4px}
+.fm{display:flex;flex-direction:column;align-items:center;gap:5px;font-size:12px;color:#8d887e}
+.fm i{display:block;border:1.5px solid #6b665c;border-radius:1px}
+.fm.on{color:#c9a35a}.fm.on i{border-color:#c9a35a;background:rgba(201,163,90,.18)}
+.sw{display:flex;justify-content:space-between;align-items:center;padding:9px 0;border-bottom:1px solid #1f1d19;font-size:14px}
+.sw b{width:38px;height:22px;border-radius:11px;background:#2b2823;position:relative;flex:none}
+.sw b i{position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#8d887e}
+.sw b.on{background:#6b5527}.sw b.on i{left:19px;background:#c9a35a}
+.seg{display:flex;border:1px solid #3a3528;border-radius:4px;overflow:hidden;font-size:13px;margin:10px 0}
+.seg span{flex:1;text-align:center;padding:7px 0;color:#8d887e}.seg span.on{background:#2a2418;color:#c9a35a}
+.go{margin:10px 0 0;background:#c9a35a;color:#14110b;text-align:center;padding:11px;border-radius:4px;font-weight:600;font-size:15px}
+.sheet{position:absolute;left:0;right:0;bottom:0;background:#0f0e0c;border-top:1px solid #3a3528;border-radius:14px 14px 0 0;padding:6px 16px 14px}
+.sheet .grab{width:38px;height:4px;border-radius:2px;background:#3a3528;margin:4px auto 6px}
+.sheet h3{margin:0;font:600 16px/1.3 Georgia,serif}
+.pad{padding:4px 16px 0;flex:1}
+.bar2{height:44px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:14px}
+.gate{flex:none;background:#050505;padding:0 0 2px}
+.gates{display:flex;gap:8px;justify-content:center;padding:6px 8px}
+.gates div{width:78px;height:58px;background:#000;border:1px solid #26231d;border-radius:2px;display:flex;align-items:center;justify-content:center;flex-direction:column;font-size:12px;color:#8d887e;gap:2px}
+.gates div i{display:block;background:linear-gradient(160deg,#3b4a5a 0%,#8a7a62 45%,#c9a777 70%,#2a2420 100%);width:62px}
+.gates div.on{border-color:#c9a35a;color:#c9a35a}
+.note{color:#8d887e;font-size:12px;margin:6px 0 0}
+.tabs{display:flex;gap:16px;padding:10px 16px 0;font-size:13px;color:#8d887e;flex:none}.tabs .on{color:#c9a35a;border-bottom:1px solid #c9a35a;padding-bottom:4px}
+</style></head><body>
+<h1>Bozzetto 10 · il fotogramma</h1>
+<p class="sub">Tre modi di dare alla foto la forma del cinema prima di esportarla (A, B, C). In tutte e tre si sceglie il formato
+(Originale, 16:9, 1.85, 2.39, e per i social 4:5 e 1:1), se tagliare la foto o tenerla intera con le bande nere, la
+didascalia con film e anno, e la dimensione. Il taglio si sposta trascinando la foto. Titoli inventati.</p>
+<div class="row">
+
+<div class="col"><h2>A · Un foglio sopra la sala</h2>
+<p class="how">"Esporta" apre un foglio dal basso, come lo Scaffale. La foto resta in alto e mostra subito il taglio: la parte esclusa si scurisce. Poche cose in un colpo d'occhio, si esporta in due tocchi. La foto resta piccola e la striscia è coperta.</p>
+<div class="ph"><div class="top"><span>RAWCINEMA</span><span></span></div>
+<div class="photo"><div class="cut" style="top:0;height:22.1%"></div><div class="cut" style="bottom:0;height:22.1%"></div></div>
+<div class="stripe"><div class="perf"></div><div class="fr"><i></i><i class="on"></i><i></i></div><div class="perf"></div></div>
+<div class="card"></div>
+<div class="sheet"><div class="grab"></div><h3>Fotogramma</h3>
+<div class="fms"><div class="fm"><i style="width:30px;height:22px"></i><span>Originale</span></div><div class="fm"><i style="width:34px;height:19px"></i><span>16:9</span></div><div class="fm"><i style="width:36px;height:19px"></i><span>1.85</span></div><div class="fm on"><i style="width:40px;height:17px"></i><span>2.39</span></div><div class="fm"><i style="width:20px;height:25px"></i><span>4:5</span></div><div class="fm"><i style="width:23px;height:23px"></i><span>1:1</span></div></div>
+<div class="sw"><span>Bande nere</span><b class=""><i></i></b></div><div class="sw"><span>Didascalia</span><b class=""><i></i></b></div>
+<div class="seg"><span class="on">Piena</span><span>4K</span><span>Social</span></div>
+<div class="go">Esporta · 5504 × 2303</div></div>
+</div></div>
+
+<div class="col"><h2>B · La moviola</h2>
+<p class="how">Uno schermo a sé, nero come una sala di montaggio. La foto è grande, con le bande e la didascalia come usciranno. Sotto, i formati sono mascherini da scorrere come la striscia dei film: quello al centro si applica. Più scenografico e l'anteprima è fedele; un passaggio in più per chi vuole solo esportare.</p>
+<div class="ph"><div class="bar2"><span>‹ Sala</span><span class="serif" style="letter-spacing:.12em">Fotogramma</span><span></span></div>
+<div class="barred"><div class="pic"></div><div class="cap">LA NOTTE CHIARA · 1962</div></div>
+<div class="gate"><div class="perf"></div><div class="gates"><div><i style="height:33px"></i>1.85</div><div class="on"><i style="height:26px"></i>2.39</div><div><i style="height:40px;width:32px"></i>4:5</div></div><div class="perf"></div></div>
+<div class="pad">
+<div class="sw"><span>Bande nere</span><b class="on"><i></i></b></div><div class="sw"><span>Didascalia</span><b class="on"><i></i></b></div>
+<div class="seg"><span class="on">Piena</span><span>4K</span><span>Social</span></div>
+<p class="note">5504 × 4128 · circa 9 MB</p>
+<div class="go">Esporta</div></div>
+</div></div>
+
+<div class="col"><h2>C · Come il banco</h2>
+<p class="how">Il fotogramma è un modo della sala, come il banco: la foto resta dov'è, in alto compaiono "‹ Sala" ed "Esporta", e al posto della striscia ci sono i comandi divisi in tre schede (Formato, Didascalia, Dimensione). Coerente con il banco e con spazio per crescere; più tocchi per vedere tutto.</p>
+<div class="ph"><div class="bar2"><span>‹ Sala</span><span class="serif" style="letter-spacing:.12em">Fotogramma</span><span class="amber">Esporta</span></div>
+<div class="barred"><div class="pic"></div><div class="cap">LA NOTTE CHIARA · 1962</div></div>
+<div class="tabs"><span class="on">Formato</span><span>Didascalia</span><span>Dimensione</span></div>
+<div class="pad">
+<div class="fms"><div class="fm"><i style="width:30px;height:22px"></i><span>Originale</span></div><div class="fm"><i style="width:34px;height:19px"></i><span>16:9</span></div><div class="fm"><i style="width:36px;height:19px"></i><span>1.85</span></div><div class="fm on"><i style="width:40px;height:17px"></i><span>2.39</span></div><div class="fm"><i style="width:20px;height:25px"></i><span>4:5</span></div><div class="fm"><i style="width:23px;height:23px"></i><span>1:1</span></div></div>
+<div class="sw"><span>Bande nere</span><b class="on"><i></i></b></div><div class="sw"><span>Tutto il sensore</span><b class=""><i></i></b></div>
+<p class="note">Trascina la foto per spostare il taglio.</p>
+</div>
+<div class="bottom"><span class="dim">2.39 · bande · piena</span><span></span></div>
+</div></div>
+
+</div></body></html>
