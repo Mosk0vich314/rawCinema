@@ -3,6 +3,7 @@
 
 import LibRaw from 'libraw-wasm'
 import { neutralFromCamMul } from '../../domain/dcp/cameraTransform'
+import type { PhotoSource } from './decodePhoto'
 import { cropFromMetadata, outputSize, type Crop } from './orient'
 
 export type { Crop } from './orient'
@@ -24,6 +25,10 @@ export interface RawImage {
    * (it then keeps the identity).
    */
   rgbCam: number[] | null
+  /** Where the pixels come from; 'raw' from decodeRaw. */
+  source: PhotoSource
+  /** The whole factor the picture was reduced by before entering the engine; 1 from decodeRaw. */
+  reducedBy: number
 }
 
 export class DecodeError extends Error {
@@ -113,5 +118,7 @@ async function decode(raw: LibRaw, bytes: ArrayBuffer, half: boolean): Promise<R
     lens: meta.lens?.Lens || meta.lens?.makernotes?.Lens || '',
     iso: meta.iso_speed,
     rgbCam: rgbCamOf(meta.color_data?.rgb_cam),
+    source: 'raw',
+    reducedBy: 1,
   }
 }

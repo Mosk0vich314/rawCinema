@@ -16,6 +16,9 @@ import { buildRecipe, defaultRecipeOptions, type RecipeOptions } from '../domain
 import { layerFromSettings, type LayerParams, type RenderRecipe } from '../domain/recipe/layer'
 import LibRaw from 'libraw-wasm'
 import { decodeRaw } from '../engine/decode/decoder'
+import { decodePhoto, type PhotoSource } from '../engine/decode/decodePhoto'
+import { developedCamera, type DevelopedSpace } from '../domain/photo/developed'
+import { DISPLAY_P3_TO_PCS } from '../engine/gl/colorSpace'
 import { baseCurve } from '../engine/baseCurve'
 import { areaResample, frameSize, reduceFraming } from '../engine/thumb/reduce'
 import { createStripRenderer, type StripTimings } from '../engine/thumb/stripRenderer'
@@ -538,6 +541,94 @@ function instrumentWebGl(outSize: () => [number, number], attribute: () => boole
       Object.assign(proto, original)
     },
   }
+}
+
+/** An APP1 EXIF segment holding only the Orientation tag (big-endian TIFF, one directory, one entry). */
+function exifSegment(orientation: number): Uint8Array {
+  const tiff = [0x4d, 0x4d, 0, 42, 0, 0, 0, 8, 0, 1, 0x01, 0x12, 0, 3, 0, 0, 0, 1, 0, orientation, 0, 0, 0, 0, 0, 0]
+  const body = [0x45, 0x78, 0x69, 0x66, 0, 0, ...tiff] // "Exif\0\0"
+  return Uint8Array.from([0xff, 0xe1, (body.length + 2) >> 8, (body.length + 2) & 0xff, ...body])
+}
+
+/**
+ * A minimal ICC v4 display profile of Display P3: the P3 primaries adapted to D50 (colorSpace.ts) as colorants, D50
+ * white, and the sRGB curve as a parametric curve (function type 3) shared by the three channels.
+ */
+function displayP3Profile(): Uint8Array {
+  const u32 = (v: number) => [(v >>> 24) & 0xff, (v >>> 16) & 0xff, (v >>> 8) & 0xff, v & 0xff]
+  const u16 = (v: number) => [(v >> 8) & 0xff, v & 0xff]
+  const sig = (s: string) => [...s].map((c) => c.charCodeAt(0))
+  const s15 = (v: number) => u32(Math.round(v * 65536) >>> 0)
+  const xyz = (x: number, y: number, z: number) => [...sig('XYZ '), ...u32(0), ...s15(x), ...s15(y), ...s15(z)]
+  const text = 'Display P3 (test)'
+  const desc = [
+    ...sig('mluc'), ...u32(0), ...u32(1), ...u32(12), ...sig('enUS'), ...u32(text.length * 2), ...u32(28),
+    ...[...text].flatMap((c) => u16(c.charCodeAt(0))),
+  ]
+  const curve = [...sig('para'), ...u32(0), ...u16(3), ...u16(0), ...[2.4, 1 / 1.055, 0.055 / 1.055, 1 / 12.92, 0.04045].flatMap(s15)]
+  const m = DISPLAY_P3_TO_PCS
+  const elements: [string, number[]][] = [
+    ['desc', desc],
+    ['wtpt', xyz(0.9642, 1, 0.8249)],
+    ['rXYZ', xyz(m[0], m[3], m[6])],
+    ['gXYZ', xyz(m[1], m[4], m[7])],
+    ['bXYZ', xyz(m[2], m[5], m[8])],
+    ['rTRC', curve],
+  ]
+  const sharingCurve = ['gTRC', 'bTRC']
+  const tableSize = 4 + (elements.length + sharingCurve.length) * 12
+  const table: number[] = []
+  const data: number[] = []
+  let curveEntry: number[] = []
+  for (const [name, bytes] of elements) {
+    while (data.length % 4) data.push(0)
+    const entry = [...u32(128 + tableSize + data.length), ...u32(bytes.length)]
+    if (name === 'rTRC') curveEntry = entry
+    table.push(...sig(name), ...entry)
+    data.push(...bytes)
+  }
+  for (const name of sharingCurve) table.push(...sig(name), ...curveEntry)
+  // Header (ICC.1:2022, 7.2): size, version 4.3, display class, RGB data, XYZ connection space, "acsp", D50 illuminant.
+  const header: number[] = new Array(128).fill(0)
+  header.splice(0, 24, ...u32(128 + tableSize + data.length), ...u32(0), ...u32(0x04300000), ...sig('mntr'), ...sig('RGB '), ...sig('XYZ '))
+  header.splice(36, 4, ...sig('acsp'))
+  header.splice(68, 12, ...s15(0.9642), ...s15(1), ...s15(0.8249))
+  return Uint8Array.from([...header, ...u32(elements.length + sharingCurve.length), ...table, ...data])
+}
+
+/** An APP2 segment carrying a whole ICC profile in one chunk. */
+function iccSegment(profile: Uint8Array): Uint8Array {
+  const body = [...[...'ICC_PROFILE'].map((c) => c.charCodeAt(0)), 0, 1, 1, ...profile]
+  return Uint8Array.from([0xff, 0xe2, (body.length + 2) >> 8, (body.length + 2) & 0xff, ...body])
+}
+
+/**
+ * A JPEG with segments inserted after its APP0 (JFIF) segments, any EXIF or ICC segment the encoder wrote being
+ * dropped so that the inserted ones are the only ones.
+ */
+function spliceSegments(jpeg: Uint8Array, inserted: Uint8Array[]): Uint8Array {
+  const app0: Uint8Array[] = []
+  const others: Uint8Array[] = []
+  let p = 2
+  while (p + 4 <= jpeg.length && jpeg[p] === 0xff && jpeg[p + 1] >= 0xe0 && jpeg[p + 1] <= 0xef) {
+    const end = p + 2 + ((jpeg[p + 2] << 8) | jpeg[p + 3])
+    const segment = jpeg.subarray(p, end)
+    const name = String.fromCharCode(...segment.subarray(4, 15))
+    if (jpeg[p + 1] === 0xe0) app0.push(segment)
+    else if (!(jpeg[p + 1] === 0xe1 && name.startsWith('Exif')) && !(jpeg[p + 1] === 0xe2 && name === 'ICC_PROFILE')) others.push(segment)
+    p = end
+  }
+  const parts = [jpeg.subarray(0, 2), ...app0, ...inserted, ...others, jpeg.subarray(p)]
+  const out = new Uint8Array(parts.reduce((n, part) => n + part.length, 0))
+  let at = 0
+  for (const part of parts) out.set(part, (at += part.length) - part.length)
+  return out
+}
+
+/** A pixel of a decoded photo, linear, 0 to 1. */
+function pixelOf(image: { width: number; data: Uint16Array }, x: number, y: number): number[] {
+  const i = (y * image.width + x) * 3
+  return [image.data[i] / 65535, image.data[i + 1] / 65535, image.data[i + 2] / 65535]
 }
 
 const harness = {
@@ -1251,6 +1342,86 @@ const harness = {
       model: image.model,
       rgbCam: image.rgbCam,
       mean: [sum[0] / pixels / 65535, sum[1] / pixels / 65535, sum[2] / pixels / 65535],
+    }
+  },
+
+  /**
+   * A synthetic JPEG (base64): a uniform colour, or four quadrants red, green, blue and white clockwise from the top
+   * left, encoded at quality 1; orientation adds an EXIF segment holding only that Orientation, p3 an ICC profile of
+   * Display P3 (the pixel values are then read as Display P3).
+   */
+  async makeJpeg(spec: { width: number; height: number; rgb: [number, number, number] | 'quadrants'; orientation?: number; p3?: boolean }): Promise<string> {
+    const { width, height } = spec
+    const canvas = new OffscreenCanvas(width, height)
+    const context = canvas.getContext('2d')
+    if (!context) throw new Error('no 2D canvas')
+    const fill = (rgb: number[], x: number, y: number, w: number, h: number) => {
+      context.fillStyle = `rgb(${rgb.join(',')})`
+      context.fillRect(x, y, w, h)
+    }
+    if (spec.rgb === 'quadrants') {
+      const [w, h] = [width / 2, height / 2]
+      fill([255, 0, 0], 0, 0, w, h)
+      fill([0, 255, 0], w, 0, w, h)
+      fill([0, 0, 255], w, h, w, h)
+      fill([255, 255, 255], 0, h, w, h)
+    } else fill(spec.rgb, 0, 0, width, height)
+    const blob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 1 })
+    const segments: Uint8Array[] = []
+    if (spec.orientation !== undefined) segments.push(exifSegment(spec.orientation))
+    if (spec.p3) segments.push(iccSegment(displayP3Profile()))
+    return toBase64(spliceSegments(new Uint8Array(await blob.arrayBuffer()), segments))
+  },
+
+  /**
+   * What decodePhoto makes of a whole file (base64): size, source, colour space, reduction and full size, the linear
+   * values (0 to 1) of the pixels inset by 10 % from each corner (top left, top right, bottom right, bottom left) and
+   * of the centre.
+   */
+  async decodePhotoSummary(source: { base64: string }, opts: { half: boolean; source?: PhotoSource }): Promise<{
+    width: number
+    height: number
+    source: PhotoSource
+    space: DevelopedSpace | null
+    reducedBy: number
+    full: { width: number; height: number } | null
+    corners: number[][]
+    centre: number[]
+  }> {
+    const image = await decodePhoto(fromBase64(source.base64).buffer as ArrayBuffer, opts)
+    const { width, height } = image
+    const [left, top] = [Math.floor(width * 0.1), Math.floor(height * 0.1)]
+    const [right, bottom] = [width - 1 - left, height - 1 - top]
+    return {
+      width,
+      height,
+      source: image.source,
+      space: image.space,
+      reducedBy: image.reducedBy,
+      full: image.full,
+      corners: [pixelOf(image, left, top), pixelOf(image, right, top), pixelOf(image, right, bottom), pixelOf(image, left, bottom)],
+      centre: pixelOf(image, Math.floor(width / 2), Math.floor(height / 2)),
+    }
+  },
+
+  /**
+   * A developed picture (base64) decoded at full size by decodePhoto and rendered with its developed camera and the
+   * neutral recipe (base curve enabled, which a developed camera must skip); the 8-bit sRGB output at the centre.
+   */
+  async renderDeveloped(source: { base64: string }): Promise<{ width: number; height: number; centre: number[] }> {
+    const image = await decodePhoto(fromBase64(source.base64).buffer as ArrayBuffer, { half: false })
+    if (!image.space) throw new Error(`${image.source}: not a developed picture`)
+    const renderer = createRenderer(document.createElement('canvas'))
+    try {
+      renderer.setImage(image)
+      renderer.setCamera(developedCamera(image.space))
+      renderer.setRecipe(recipeOf({}))
+      renderer.render()
+      const rgba = renderer.readPixels()
+      const i = (Math.floor(image.height / 2) * image.width + Math.floor(image.width / 2)) * 4
+      return { width: image.width, height: image.height, centre: [rgba[i], rgba[i + 1], rgba[i + 2]] }
+    } finally {
+      renderer.destroy()
     }
   },
 }

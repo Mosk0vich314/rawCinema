@@ -32,6 +32,8 @@ const image = (): RawImage => ({
   lens: '',
   iso: 100,
   rgbCam: null,
+  source: 'raw',
+  reducedBy: 1,
 })
 
 let renderer: { [K in keyof Renderer]: ReturnType<typeof vi.fn> }

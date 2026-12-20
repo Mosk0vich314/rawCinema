@@ -55,6 +55,8 @@ const image = (): RawImage => ({
   lens: '',
   iso: 100,
   rgbCam: null,
+  source: 'raw',
+  reducedBy: 1,
 })
 
 /** Every look gets its own exposure, so that the recipes of two looks always differ. */
