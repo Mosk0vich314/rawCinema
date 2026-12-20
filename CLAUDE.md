@@ -30,7 +30,12 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   and the white-balance hint in the banco) and, only when `tools/local.json` has both phone keys, a step
   `phone-files` (a phone JPEG and the DNG of Expert RAW: notes, exports, the DNG's JPEG between 4000 and 8160 pixels on
   its long edge, times of each open and export printed with no file name), both run before the banco step and put the
-  sample ARW back on the screen; then
+  sample ARW back on the screen. Every export goes through the moviola ("Esporta", then its own "Esporta", then back to
+  the sala), and a step `fotogramma` after the first export takes `moviola.png`, chooses 2.39 with bars and caption
+  (stage of the photo's shape, picture 2.39, caption in the lower bar; `moviola-bande.png`), exports it (name ending in
+  " 2.39.jpg", the framing's size, black top rows, picture in the middle), exports "Social" without bars (long edge
+  2048), reloads and finds 2.39 still chosen, checks the controls on a 360 px screen (`moviola-360.png`) and goes back
+  to the neutral choice; then
   `tests/e2e/update.mjs`: two builds whose decoder worker differs, served one after the other, check that the open
   app still opens photos after a deploy (the service worker uses the "prompt" strategy; the app reloads into a waiting
   version only when no photo is open and nothing runs). Neither `test:gpu` nor `e2e`
@@ -69,6 +74,12 @@ of the brainstorming; `HANDOFF.md` was removed after the session it carried.
   sheet's actions) and `useOver.ts` (the stock on top: the shelf's switch, which stock is on top, its saved recipe and
   the amount it is drawn at, and what the strip renderer is told through `setOver`). The strip is hidden while the
   banco is open.
+- The moviola (stage 4's screen): `src/ui/fotogramma` (`useFrame.ts` the choice of shape, remembered in
+  `localStorage['rawcinema.frame']`, and what it gives on the open photo: layout, file size, cut axis, sizes that make
+  sense, the drag of the cut; `FrameStage.tsx` the black stage of the file's shape around the photo, with the caption as
+  text in its band; `Moviola.tsx`: `MoviolaTopBar` and `Moviola`, the gates, switches, sizes and "Esporta";
+  `fotogramma.css`), and in `src/ui/sala` `useMoviola.ts` (the moviola's history entry, as the banco's). The strip,
+  the card, Intensità and the bottom bar are hidden while the moviola is open.
 - The sala remembers the last reel shown by name in `localStorage['rawcinema.reel']`; everything else stays in
   IndexedDB, whose schema is at version 2: the `drafts` store (keyed by look id, or `originale` for the frame with no
   look) holds the banco's working copies, so that a page Android discards comes back with them. Another window still
@@ -295,32 +306,45 @@ on the phone.
 
 ## Stage 4, the fotogramma (2026-12-20)
 
-The export can take a cinema shape. Design: `docs/superpowers/specs/2026-12-20-fotogramma-design.md`. Plan of the
-engine part: `docs/superpowers/plans/2026-12-20-fotogramma-engine.md`. Sketches of the screen, three variants (A a
-sheet over the sala, B "la moviola", a screen of its own, C a mode of the sala like the banco):
+The export can take a cinema shape. Design: `docs/superpowers/specs/2026-12-20-fotogramma-design.md`. Plans:
+`docs/superpowers/plans/2026-12-20-fotogramma-engine.md` (the engine) and
+`docs/superpowers/plans/2026-12-20-fotogramma-schermo.md` (the screen). Sketches of the screen, three variants:
 `docs/design/stage4/10-fotogramma.html`.
 
-Built (engine only, no screen): `src/domain/frame/frame.ts` turns the image's size and framing and a `FrameChoice`
-(format original, 16:9, 1.85:1, 2.39:1, 4:5 or 1:1; bars; caption; whole sensor; offset of the cut; size full, 3840 or
-2048) into a layout in whole pixels; `exportJpeg` takes `frame` and `caption`, renders the kept area in tiles, fills
-the bars with black and draws the caption (the app's serif, one line, shrunk to fit). A format within 0.5 % of the
-framing's ratio is the framing itself. A reduced size is made by area-averaging the whole decoded image on the CPU and
-rendering at scale 1. With no frame or the neutral one the export is what it was. The vignette is centred on the kept
-area. `tests/gpu/frame.test.mjs` covers bars, seams, the vignette's centre, reduced sizes and the caption.
+The engine: `src/domain/frame/frame.ts` turns the image's size and framing and a `FrameChoice` (format original, 16:9,
+1.85:1, 2.39:1, 4:5 or 1:1; bars; caption; whole sensor; offset of the cut; size full, 3840 or 2048) into a layout in
+whole pixels; `exportJpeg` takes `frame` and `caption`, renders the kept area in tiles, fills the bars with black and
+draws the caption (the app's serif, one line, shrunk to fit). A format within 0.5 % of the framing's ratio is the
+framing itself. A reduced size is made by area-averaging the whole decoded image on the CPU and rendering at scale 1.
+With no frame or the neutral one the export is what it was. The vignette is centred on the kept area.
+`tests/gpu/frame.test.mjs` covers bars, seams, the vignette's centre, reduced sizes and the caption.
 
-The user asked on 2026-12-20 to go on without questions: every choice in the design is Claude's call and none is
-approved yet (formats 4:5 and 1:1, what "bars" means, the caption's text and place, the sizes). The screen is not built:
-it waits for the user's choice among the sketches, and needs its own plan (the renderer will need a way to move the
-vignette's centre without a new upload; a RAW's exact export size is not known before the export).
+The screen is "la moviola", variant B of the sketches, chosen by the user on 2026-12-20. "Esporta" in the sala's bottom
+bar opens it as a mode of the sala (like the banco, with its own history entry, so the back button closes it): the
+photo shows exactly the kept area (`session.setArea`) on a black stage of the file's shape, bars and caption where the
+export puts them; a row of gates between perforated edges picks the format; dragging the photo along the cut axis, or
+the slider "Posizione del taglio", moves the cut; switches "Bande nere", "Didascalia" (the look's title and year, "LOOK
++ STOCK" with a stock on top; disabled with no look and no stock) and "Tutto il sensore"; sizes "Piena", "4K",
+"Social", with the file's estimated size; the moviola's own "Esporta" exports, shows the progress and the share button,
+and stays open. With nothing chosen the export is exactly the one of before (no shape is passed). Format, bars,
+caption and size are remembered in `localStorage['rawcinema.frame']`; the cut goes back to the centre and "Tutto il
+sensore" off for each photo. Closing (top bar, back button, another photo) gives the sala its camera framing back.
 
-Status (2026-12-20): engine part built on branch `fotogramma`, not merged, not pushed. No screen reaches it: the app
-behaves as before. The working ledger is the git-ignored `.superpowers/sdd/2026-12-20-fotogramma-engine/`.
+The user asked on 2026-12-20 to go on without questions: apart from the choice of variant B, every choice in the
+design is Claude's call and none is approved yet (formats 4:5 and 1:1, what "bars" means, the caption's text and place,
+the sizes, the moviola's look). The caption on the stage keeps its true share of the file, about 9 px on a phone.
+
+Status (2026-12-20): engine and screen built on branch `fotogramma`, not merged, not pushed, not seen on the phone.
+The working ledgers are the git-ignored `.superpowers/sdd/2026-12-20-fotogramma-engine/` and
+`.superpowers/sdd/2026-12-20-fotogramma-schermo/`.
 
 ## Open items
 
-- The fotogramma's screen: the user chooses among the sketches in `docs/design/stage4/10-fotogramma.html`; the
-  design's calls await approval. Unmeasured on the phone: the time of a reduced export. The browser's JPEG encoder
-  tints the one row of a bar next to the picture (chroma subsampling).
+- The moviola, for the user to judge on the phone: its look; and the design's open calls (whether a caption without
+  bars should sit over the picture instead of in an added band, whether the reduced sizes suit the user's sharing,
+  where the caption sits in a very tall lower bar, whether it needs a minimum size in the file, which on the stage is
+  about 9 px). Unmeasured on the phone: the time of a reduced export, and how the drag of the cut feels. The browser's
+  JPEG encoder tints the one row of a bar next to the picture (chroma subsampling).
 - The developed-photo side limit (16384) is above the 8192 this PC's headless Chromium reports as the GPU's largest
   texture; the phone's limit is unknown. Reading the limit from the GPU at the first open would settle it.
 - The true Expert RAW decode (a JPEG XL DNG 1.7 with a gain table map, which Samsung and Lightroom apply) is a

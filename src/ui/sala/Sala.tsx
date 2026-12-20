@@ -1,6 +1,6 @@
 // The sala di proiezione: the open photo, the film strip of its looks, the card of the frame in the middle, Intensità,
-// the reel list, the shelf of film stocks and the export; and its second mode, the banco di sviluppo, which edits the
-// look on the photo.
+// the reel list and the shelf of film stocks; and its two other modes, the banco di sviluppo, which edits the look on
+// the photo, and the moviola, which gives the export its cinema shape and runs it.
 // Opening, preview and export of the photo are usePhotoSession's; the frames are the strip renderer's; the drafts are
 // useDrafts'; this screen holds the selection and wires them together.
 
@@ -10,6 +10,7 @@ import { db } from '../../data/db'
 import { createDraftRecipes, createLookRecipes, NO_LOOK, type LookRecipe } from '../../data/lookRecipes'
 import { cardDiffers, draftOf, isChanged, lookOfDraft, ORIGINALE } from '../../domain/banco/draft'
 import type { CameraTransform } from '../../domain/dcp/cameraTransform'
+import { captionText, isNeutralFrame } from '../../domain/frame/frame'
 import { OWN_GROUP, type Look } from '../../domain/look/look'
 import { frameOfLook, framesOf, reelsOf, startReel } from '../../domain/look/reels'
 import { shelfOf } from '../../domain/look/shelf'
@@ -19,6 +20,9 @@ import { frameSize, reduceFraming } from '../../engine/thumb/reduce'
 import { createStripRenderer, type StripRenderer, type StripTimings } from '../../engine/thumb/stripRenderer'
 import { Banco, BancoTopBar } from '../banco/Banco'
 import { SaveSheet, type SaveAction } from '../banco/SaveSheet'
+import { FrameStage } from '../fotogramma/FrameStage'
+import { Moviola, MoviolaTopBar } from '../fotogramma/Moviola'
+import { useFrame, type FrameImage } from '../fotogramma/useFrame'
 import { FilmStrip } from './FilmStrip'
 import { LookCard } from './LookCard'
 import { OverChip } from './OverChip'
@@ -30,8 +34,9 @@ import { StockLabel } from './StockLabel'
 import { saveFromBanco, useBanco } from './useBanco'
 import { useDrafts } from './useDrafts'
 import { useEditedLook } from './useEditedLook'
+import { useMoviola } from './useMoviola'
 import { useOver } from './useOver'
-import { messageOf, usePhotoSession, type WhiteBalance } from './usePhotoSession'
+import { messageOf, usePhotoSession, type ExportShape, type WhiteBalance } from './usePhotoSession'
 import './sala.css'
 
 /** How long the strip must rest on a frame before its look goes on the photo, in ms. */
@@ -45,6 +50,10 @@ const FRAME_GAP = 6
 const REEL_KEY = 'rawcinema.reel'
 /** How often the open readout reads the strip's timings, in ms. */
 const READOUT_EVERY_MS = 500
+/** The greatest height of the moviola's stage, as a CSS length. */
+const MOVIOLA_PHOTO_MAX = '44dvh'
+/** Export pixels per preview pixel of a RAW, whose preview is the half-size decode. */
+const RAW_PREVIEW_SCALE = 2
 
 const NO_TIMINGS: StripTimings = { firstFrameMs: null, visibleMs: null, reelMs: null, frames: 0, frameWidth: 0, frameHeight: 0, contextLosses: 0 }
 
@@ -117,6 +126,10 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const banco = bancoMode.open
   /** The white balance was changed in this visit to the banco: the strip follows it on leaving. */
   const wbChangedRef = useRef(false)
+  /** The moviola open: the export's shape takes the place of the strip, the card, Intensità and the bottom bar, and
+   *  the photo shows the kept area; closing it puts the camera's framing back. */
+  const moviolaMode = useMoviola({ onLeave: () => session.setArea(null) })
+  const moviola = moviolaMode.open
 
   // Another photo: Intensità back to 100 and the frames in its aspect, before anything draws it.
   const [seenPhoto, setSeenPhoto] = useState(photo)
@@ -353,7 +366,47 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
   const freshDraft = useMemo(() => draftOf(applied, new Date().toISOString()), [applied])
   const bancoDraft = appliedDraft ?? freshDraft
 
+  /** The export's title: the look's, "look + stock" with a stock on top (the file is then "<photo>-<look> + <stock>"),
+   *  or the stock's alone on "Originale". */
+  const exportTitle = [applied?.title, over?.title].filter((t): t is string => t !== undefined).join(' + ') || null
+  /** The moviola's caption: that title with the year of the look on the photo (none when a stock alone gives it). */
+  const caption = captionText(exportTitle, applied?.year ?? null)
+  const hasCaption = exportTitle !== null
+  /** The preview as the moviola reads it, one object per preview. */
+  const previewFrame = useMemo<FrameImage | null>(
+    () =>
+      preview && {
+        width: preview.width,
+        height: preview.height,
+        crop: preview.crop,
+        full: preview.full,
+        scale: preview.full ? preview.full.width / preview.width : RAW_PREVIEW_SCALE,
+      },
+    [preview],
+  )
+  // While an export runs there is no preview: the last one stands, so that the moviola's stage keeps its shape.
+  const heldFrameRef = useRef<FrameImage | null>(null)
+  if (previewFrame) heldFrameRef.current = previewFrame
+  const frame = useFrame(previewFrame ?? (busy === 'export' ? heldFrameRef.current : null), hasCaption, photo)
+  /** The area the moviola keeps, which the photo shows while it is open. */
+  const frameSource = moviola ? (frame.layout?.source ?? null) : null
+  // Before the browser paints: the stage has just taken the new shape, and the photo must fill it in the same frame.
+  useLayoutEffect(() => {
+    if (!frameSource) return
+    const now = session.area ?? preview?.crop
+    const same = now && now.left === frameSource.left && now.top === frameSource.top && now.width === frameSource.width && now.height === frameSource.height
+    if (!same) session.setArea(frameSource)
+    // session.area and preview are read for the comparison only: a new one comes with a new layout.
+  }, [frameSource])
+
+  // Another photo closes the moviola; the session has already put the new photo on its own framing.
+  useEffect(() => {
+    if (moviolaMode.open) moviolaMode.close()
+    // Only a new photo closes it.
+  }, [photo])
+
   function enterBanco() {
+    if (moviola) return
     setApplied(stock ?? frames[centre] ?? null)
     wbChangedRef.current = false
     bancoMode.enter()
@@ -401,6 +454,16 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
     await session.open(file)
   }
 
+  /** "Esporta" in the bottom bar: the moviola opens on the look the strip rests on, with the sheets closed. */
+  function enterMoviola() {
+    if (banco || !photo) return
+    setApplied(stock ?? frames[centre] ?? null)
+    setSheetOpen(false)
+    setShelfOpen(false)
+    moviolaMode.enter()
+  }
+
+  /** The moviola's "Esporta": the photo in the chosen shape; with nothing chosen, exactly the export of before. */
   async function onExport() {
     // A second tap while the recipe is fetched, before the session is busy, must not start a second export.
     if (!photo || exportingRef.current) return
@@ -417,13 +480,23 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
         setLookError(`Esportazione non riuscita. ${messageOf(e)}`)
         return
       }
-      // With a stock on top the file is named after both, "<photo>-<look> + <stock>"; the stock alone on "Originale".
-      const title = [applied?.title, over?.title].filter((t): t is string => t !== undefined).join(' + ') || null
       // The session draws the preview again itself; the strip comes back once the preview is.
-      await session.exportJpeg(recipe, title, { beforeDecode: stopStrip, afterRestore: startStrip })
+      await session.exportJpeg(recipe, exportTitle, { beforeDecode: stopStrip, afterRestore: startStrip }, exportShape())
     } finally {
       exportingRef.current = false
     }
+  }
+
+  /** The shape the moviola's choice gives the file; undefined when it changes nothing, for the export of before. */
+  function exportShape(): ExportShape | undefined {
+    const { choice, disabledSizes } = frame
+    const chosen = {
+      ...choice,
+      caption: choice.caption && hasCaption,
+      // A size this file is too small for gives the full size, as the moviola shows.
+      size: choice.size !== 'full' && disabledSizes.includes(choice.size) ? ('full' as const) : choice.size,
+    }
+    return isNeutralFrame(chosen) ? undefined : { frame: chosen, caption: chosen.caption ? caption : null }
   }
 
   function pickReel(index: number) {
@@ -493,6 +566,27 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       {error ?? lookError}
     </p>
   )
+  /** The export's progress, its file and the share button, in the sala and in the moviola. */
+  const exportStatus = (
+    <>
+      {busy === 'export' && (
+        <p role="status" className="sala-status">
+          Esportazione in corso: {Math.round(progress * 100)} %
+          <progress value={progress} max={1} />
+        </p>
+      )}
+      {exported && busy === null && (
+        <p role="status" className="sala-status">
+          JPEG pronto: {exported}
+        </p>
+      )}
+      {toShare && (
+        <button type="button" className="sala-action" onClick={session.shareAgain}>
+          Condividi il JPEG
+        </button>
+      )}
+    </>
+  )
   const openPicker = () => inputRef.current?.click()
   /** With no look stored there is nothing else to show, so the library shows without being asked. */
   const libraryForced = loaded && reels.length === 0 && shelf.length === 0
@@ -504,7 +598,9 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
 
   return (
     <div className="sala">
-      {banco ? (
+      {moviola ? (
+        <MoviolaTopBar onClose={moviolaMode.close} />
+      ) : banco ? (
         <BancoTopBar draft={bancoDraft} base={applied} over={over?.title ?? null} onClose={bancoMode.close} onSave={bancoMode.openSave} />
       ) : (
         <header className="sala-top">
@@ -526,14 +622,20 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
       {/* Mounted, hidden, before the first photo: the session draws the photo on its canvas while opening it.
           aria-busy: the photo does not show the centre frame's look, or the stock on top, yet. */}
       <div role="img" hidden={!photo} aria-label={photo ? `Foto: ${photo.name}` : undefined} aria-busy={!showsCard || overBusy}>
-        <PhotoStage
-          session={session}
-          recipe={stageRecipe}
-          dipKey={`${onStage.lookId ?? ''}${topId ? ` + ${topId}` : ''}`}
-          original={NO_LOOK.recipe}
-          compare={banco ? savedCompare : undefined}
-          maxHeight={banco ? '40dvh' : undefined}
-        />
+        {/* In the moviola the photo shows the kept area on a stage of the file's shape; elsewhere it is no box. */}
+        <FrameStage layout={moviola ? frame.layout : null} caption={caption} maxHeight={MOVIOLA_PHOTO_MAX}>
+          <PhotoStage
+            session={session}
+            recipe={stageRecipe}
+            dipKey={`${onStage.lookId ?? ''}${topId ? ` + ${topId}` : ''}`}
+            original={NO_LOOK.recipe}
+            compare={banco ? savedCompare : undefined}
+            maxHeight={banco ? '40dvh' : moviola ? MOVIOLA_PHOTO_MAX : undefined}
+            pressDisabled={moviola}
+            onDrag={moviola && frame.cutAxis ? frame.drag : undefined}
+            dragAxis={moviola ? (frame.cutAxis ?? undefined) : undefined}
+          />
+        </FrameStage>
       </div>
       {banco && (
         <>
@@ -562,7 +664,8 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
           )}
         </>
       )}
-      {!banco && (
+      {moviola && <Moviola frame={frame} hasCaption={hasCaption} busy={busy !== null} status={<>{alert}{exportStatus}</>} onExport={onExport} />}
+      {!banco && !moviola && (
         <>
           {!photo && (
             <button type="button" className="sala-screen" aria-label="Apri una foto" disabled={busy !== null} onClick={openPicker}>
@@ -599,22 +702,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
                 Apertura della foto in corso…
               </p>
             )}
-            {busy === 'export' && (
-              <p role="status" className="sala-status">
-                Esportazione in corso: {Math.round(progress * 100)} %
-                <progress value={progress} max={1} />
-              </p>
-            )}
-            {exported && busy === null && (
-              <p role="status" className="sala-status">
-                JPEG pronto: {exported}
-              </p>
-            )}
-            {toShare && (
-              <button type="button" className="sala-action" onClick={session.shareAgain}>
-                Condividi il JPEG
-              </button>
-            )}
+            {exportStatus}
             {alert}
             {photo && over && <OverChip look={over} onRemove={takeOverOff} />}
             {photo && stock ? (
@@ -666,7 +754,7 @@ export function Sala({ libraryVersion = 0, onHolding, importPanel }: { libraryVe
                 <button type="button" disabled={busy !== null || !drafts.loaded} onClick={enterBanco}>
                   Banco
                 </button>
-                <button type="button" disabled={busy !== null} onClick={onExport}>
+                <button type="button" disabled={busy !== null} onClick={enterMoviola}>
                   Esporta
                 </button>
               </>

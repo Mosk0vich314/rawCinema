@@ -1,10 +1,11 @@
 # Fotogramma (stage 4): design
 
 Date: 2026-12-20. Status: the engine part is built on branch `fotogramma` on Claude's calls (the user asked to go on
-without questions); for the screen the user chose variant B of `docs/design/stage4/10-fotogramma.html` on 2026-12-20
-and it is being built. The first design (`2026-12-16-rawcinema-design.md`) asked for: "aspect ratio (original, 16:9,
-1.85:1, 2.39:1, and others the builder finds useful), crop or letterbox with bars, optional caption, output size,
-export", and that the fotogramma "can widen [the framing] back to the full sensor area".
+without questions); for the screen the user chose variant B of `docs/design/stage4/10-fotogramma.html` on 2026-12-20 and
+it is built on the same branch (not merged, not pushed, not seen on the phone). The first design
+(`2026-12-16-rawcinema-design.md`) asked for: "aspect ratio (original, 16:9, 1.85:1, 2.39:1, and others the builder
+finds useful), crop or letterbox with bars, optional caption, output size, export", and that the fotogramma "can widen
+[the framing] back to the full sensor area".
 
 ## Intent
 

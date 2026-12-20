@@ -212,6 +212,24 @@ async function waitApplied() {
   await waitFor(() => expect(screen.getByRole('img', { name: /^Foto: / })).toHaveAttribute('aria-busy', 'false'))
 }
 
+/** Opens the moviola from the bottom bar and waits for its gates. */
+async function openMoviola() {
+  fireEvent.click(exportButton())
+  await screen.findByRole('radiogroup', { name: 'Formato' })
+}
+
+/** Leaves the moviola through its top bar and waits for the strip. */
+async function closeMoviola() {
+  fireEvent.click(screen.getByRole('button', { name: 'Torna alla sala' }))
+  await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+}
+
+/** Exports through the moviola (opened first unless it is open): its "Esporta" does what the bottom bar's once did. */
+async function exportPhoto() {
+  if (!screen.queryByRole('radiogroup', { name: 'Formato' })) await openMoviola()
+  await act(async () => fireEvent.click(exportButton()))
+}
+
 async function pickReel(name: string) {
   fireEvent.click(reelButton())
   const sheet = screen.getByRole('dialog', { name: 'Bobine' })
@@ -275,7 +293,7 @@ describe('Sala', () => {
     await openPhoto()
     expect(optionNames()).toEqual(['Originale'])
     expect(screen.getByRole('button', { name: 'Nessuna bobina' })).toBeDisabled()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985.jpg')
     expect(exportJpeg).toHaveBeenCalledTimes(1)
     expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(NO_LOOK.recipe)
@@ -462,7 +480,7 @@ describe('Sala', () => {
     // A dip would draw the previous picture again before the new one.
     expect(drawn().slice(before)).toEqual([half])
     expect(screen.getByText('50')).toBeInTheDocument()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Uno.jpg')
     expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(half)
   })
@@ -578,11 +596,12 @@ describe('Sala', () => {
     await openPhoto()
     await screen.findByRole('option', { name: 'Uno' })
     act(() => strips[0].listener!(1, { width: 112, height: 84, close: vi.fn() } as unknown as ImageBitmap))
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985.jpg')
     expect(events).toEqual(['strip create', 'strip destroy', 'export', 'strip create'])
     expect(strips[1].setPhoto).toHaveBeenCalledWith(expect.objectContaining({ width: 112, height: 84 }), null)
     expect(strips[1].setReel).toHaveBeenCalledWith([null, expect.objectContaining({ id: 'a' })], 0, expect.any(Number))
+    await closeMoviola()
     expect(screen.getByRole('option', { name: 'Uno' })).toHaveAttribute('data-rendered', 'false')
   })
 
@@ -610,10 +629,11 @@ describe('Sala', () => {
     render(<Sala />)
     await openPhoto()
     strips[0].timings.mockReturnValue({ ...TIMINGS, contextLosses: 2 })
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985.jpg')
     expect(strips).toHaveLength(2)
     strips[1].timings.mockReturnValue({ ...TIMINGS, contextLosses: 1 })
+    await closeMoviola()
     fireEvent.click(screen.getByRole('button', { name: 'rawCinema' }))
     expect(screen.getByText('Grafica interrotta: 3 volte')).toBeInTheDocument()
   })
@@ -651,7 +671,7 @@ describe('Sala', () => {
     await screen.findByRole('option', { name: 'Titolo: Finto' })
     centreOn(1)
     await waitApplied()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Titolo Finto.jpg')
     expect(exportJpeg).toHaveBeenCalledWith(expect.any(ArrayBuffer), expect.objectContaining({ layers: [expect.anything()] }), null, expect.anything())
     expect(share).toHaveBeenCalledTimes(1)
@@ -665,6 +685,7 @@ describe('Sala', () => {
   it('starts one export at a time', async () => {
     render(<Sala />)
     await openPhoto()
+    await openMoviola()
     await act(async () => {
       fireEvent.click(exportButton())
       fireEvent.click(exportButton())
@@ -678,7 +699,7 @@ describe('Sala', () => {
     vi.mocked(exportJpeg).mockRejectedValue(new ContextLost('the WebGL context was lost during the export'))
     render(<Sala />)
     await openPhoto()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     const alert = await screen.findByRole('alert')
     expect(alert.textContent).toBe(`Esportazione non riuscita. ${GPU_LOST}`)
     expect(screen.queryByText(/JPEG pronto/)).toBeNull()
@@ -697,7 +718,7 @@ describe('Sala', () => {
     })
     render(<Sala />)
     await openPhoto()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985.jpg')
     expect(order).toEqual(['destroy', 'export'])
     const canvases = vi.mocked(createRenderer).mock.calls.map(([c]) => c)
@@ -721,7 +742,7 @@ describe('Sala', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     render(<Sala />)
     await openPhoto()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985.jpg')
     expect(createObjectURL).toHaveBeenCalledTimes(1)
     expect(click).toHaveBeenCalledTimes(1)
@@ -735,7 +756,7 @@ describe('Sala', () => {
     Object.assign(navigator, { canShare: vi.fn(() => true), share })
     render(<Sala />)
     await openPhoto()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     const again = await screen.findByRole('button', { name: 'Condividi il JPEG' })
     await act(async () => fireEvent.click(again))
     expect(share).toHaveBeenCalledTimes(2)
@@ -956,7 +977,7 @@ describe('Sala with the banco', () => {
     centreOn(1)
     await waitApplied()
     await waitFor(() => expect(drawn().at(-1)!.layers[0].exposure).toBe(2))
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Uno.jpg')
     expect(vi.mocked(exportJpeg).mock.calls[0][1].layers[0].exposure).toBe(2)
   })
@@ -1405,8 +1426,10 @@ describe('Sala with the shelf', () => {
     await openPhoto()
     await screen.findByRole('option', { name: 'Uno' })
     expect(shelfButton()).toBeEnabled()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await waitFor(() => expect(exportJpeg).toHaveBeenCalled())
+    // Leaving the moviola while the export runs.
+    await closeMoviola()
     expect(shelfButton()).toBeDisabled()
     await act(async () => finish(new Blob(['jpeg'], { type: 'image/jpeg' })))
     await screen.findByText('JPEG pronto: DSC01985.jpg')
@@ -1420,13 +1443,15 @@ describe('Sala with the shelf', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     render(<Sala />)
     const full = await openOnStock(aurora)
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Aurora 200.jpg')
     expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(full)
+    await closeMoviola()
     fireEvent.change(slider(), { target: { value: '50' } })
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await waitFor(() => expect(exportJpeg).toHaveBeenCalledTimes(2))
     expect(vi.mocked(exportJpeg).mock.calls[1][1]).toEqual(scaleRecipe(full, 0.5))
+    await closeMoviola()
     expect(labelTitle()).toBe('Aurora 200')
   })
 
@@ -1831,14 +1856,15 @@ describe('Sala with a stock on top', () => {
     render(<Sala />)
     const { base, top } = await openWithOver(uno, aurora)
     fireEvent.change(overSlider(), { target: { value: '40' } })
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Uno + Aurora 200.jpg')
     expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(stackRecipes(base, top, 0.4))
 
+    await closeMoviola()
     centreOn(0)
     await waitFor(() => expect(drawn().at(-1)).toEqual(stackRecipes(NO_LOOK.recipe, top, 0.4)))
     await waitApplied()
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Aurora 200.jpg')
     expect(vi.mocked(exportJpeg).mock.calls[1][1]).toEqual(stackRecipes(NO_LOOK.recipe, top, 0.4))
   })
@@ -1958,7 +1984,7 @@ describe('Sala with a stock on top', () => {
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     render(<Sala />)
     const { top } = await openWithOver(uno, aurora)
-    await act(async () => fireEvent.click(exportButton()))
+    await exportPhoto()
     await screen.findByText('JPEG pronto: DSC01985-Uno + Aurora 200.jpg')
     await waitFor(() => expect(strips[1]?.setReel).toHaveBeenCalled())
     const made = strips[1]
@@ -2039,5 +2065,164 @@ describe('Sala with a stock on top', () => {
     expect(fake.setOver.mock.calls.slice(oversBefore)).toEqual([[{ recipe: top, amount: 1 }]])
     expect(fake.setReel.mock.calls.length).toBeGreaterThan(reelsBefore)
     expect(fake.setOver.mock.invocationCallOrder[oversBefore]).toBeLessThan(fake.setReel.mock.invocationCallOrder[reelsBefore])
+  })
+})
+
+/** A preview large enough for the formats' ratios to show: 400 x 300, its framing the whole image. */
+const wideImage = (): DecodedPhoto => ({
+  ...image(),
+  width: 400,
+  height: 300,
+  data: new Uint16Array(400 * 300 * 3),
+  crop: { left: 0, top: 0, width: 400, height: 300 },
+})
+
+describe('Sala with the moviola', () => {
+  const FRAME_KEY = 'rawcinema.frame'
+  const gate = (name: string) => within(screen.getByRole('radiogroup', { name: 'Formato' })).getByRole('radio', { name })
+  const captionSwitch = () => screen.getByRole('switch', { name: 'Didascalia' })
+  const lastCrop = () => renderer.setCrop.mock.calls.at(-1)?.[0] as { left: number; top: number; width: number; height: number }
+  const aspectOnScreen = () => Number(document.querySelector<HTMLElement>('.sala-frame')!.style.getPropertyValue('--sala-aspect'))
+  const exportOptions = (call = 0) => vi.mocked(exportJpeg).mock.calls[call][3] as Record<string, unknown>
+
+  beforeEach(() => {
+    vi.mocked(decodePhoto).mockImplementation(async () => wideImage())
+    // jsdom cannot follow the download link of the JPEG.
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  })
+
+  it('opens on "Esporta" without exporting, in place of the strip, the card, Intensità and the bottom bar', async () => {
+    const push = vi.spyOn(history, 'pushState')
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    expect(exportJpeg).not.toHaveBeenCalled()
+    expect(push).toHaveBeenCalledWith({ moviola: true }, '')
+    expect(screen.getByRole('heading', { name: 'Fotogramma' })).toBeInTheDocument()
+    expect(screen.queryByRole('listbox', { name: 'Pellicola dei look' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Scheda del look' })).toBeNull()
+    expect(screen.queryByRole('slider', { name: 'Intensità' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Banco' })).toBeNull()
+    expect(screen.queryByRole('button', { name: "Apri un'altra foto" })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Esporta' })).toHaveLength(1)
+
+    await closeMoviola()
+    expect(cardTitle()).toBe('Originale')
+    expect(slider()).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Banco' })).toBeInTheDocument()
+    expect(screen.queryByRole('radiogroup', { name: 'Formato' })).toBeNull()
+
+    await openMoviola()
+    act(() => history.back())
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(screen.queryByRole('radiogroup', { name: 'Formato' })).toBeNull()
+  })
+
+  it('replaces a moviola history entry left over from a discarded page', async () => {
+    history.pushState({ moviola: true }, '')
+    render(<Sala />)
+    expect(history.state).toBeNull()
+    // The empty library has been read.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Libreria' })).toBeDisabled())
+  })
+
+  it('draws the area of the chosen format, and the camera framing again once closed', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    fireEvent.click(gate('2.39'))
+    await waitFor(() => expect(lastCrop().width / lastCrop().height).toBeCloseTo(2.39, 1))
+    expect(Math.abs(lastCrop().width / lastCrop().height / 2.39 - 1)).toBeLessThan(0.01)
+    expect(aspectOnScreen()).toBeCloseTo(lastCrop().width / lastCrop().height, 6)
+    await closeMoviola()
+    expect(lastCrop()).toEqual(wideImage().crop)
+    expect(aspectOnScreen()).toBeCloseTo(4 / 3, 6)
+  })
+
+  it('exports with nothing chosen exactly as the old button did, with no shape', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    await exportPhoto()
+    await screen.findByText('JPEG pronto: DSC01985-Uno.jpg')
+    expect(exportJpeg).toHaveBeenCalledTimes(1)
+    expect(Object.keys(exportOptions()).sort()).toEqual(['onProgress', 'source'])
+    expect(vi.mocked(exportJpeg).mock.calls[0][1]).toEqual(await recipeOf(uno))
+  })
+
+  it('exports 2.39 with the caption of a dated look, stays open and brings the framed preview back', async () => {
+    const uno = look('a', 'Uno', 1970)
+    await db.putLooks([uno])
+    render(<Sala />)
+    await openOnLook(uno)
+    await openMoviola()
+    fireEvent.click(gate('2.39'))
+    expect(captionSwitch()).toBeEnabled()
+    fireEvent.click(captionSwitch())
+    await waitFor(() => expect(lastCrop().height).toBeLessThan(300))
+    const area = lastCrop()
+    await exportPhoto()
+    await screen.findByText('JPEG pronto: DSC01985-Uno 2.39.jpg')
+    const options = exportOptions()
+    expect((options.frame as { format: string }).format).toBe('2.39:1')
+    expect(options.caption).toBe('UNO · 1970')
+    // The moviola stays, with the export's status, and the preview made again draws the same area.
+    expect(screen.getByRole('radiogroup', { name: 'Formato' })).toBeInTheDocument()
+    expect(vi.mocked(createRenderer)).toHaveBeenCalledTimes(2)
+    expect(lastCrop()).toEqual(area)
+    expect(screen.getByTestId('frame-stage')).toBeInTheDocument()
+  })
+
+  it('disables "Didascalia" on "Originale" with no stock, with the hint', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    expect(captionSwitch()).toBeDisabled()
+    expect(screen.getByText("Senza un look non c'è didascalia.")).toBeInTheDocument()
+  })
+
+  it('writes "LOOK + STOCK · YEAR" with a stock on top', async () => {
+    const { all, uno, aurora } = shelfLibrary()
+    await db.putLooks(all)
+    render(<Sala />)
+    await openOnLook(uno)
+    fireEvent.click(shelfButton())
+    const sheet = screen.getByRole('dialog', { name: 'Scaffale delle pellicole' })
+    fireEvent.click(within(sheet).getByRole('switch', { name: 'Sopra il look attuale' }))
+    fireEvent.click(within(sheet).getByRole('button', { name: aurora.title }))
+    await screen.findByText(/^sopra: /)
+    await openMoviola()
+    fireEvent.click(captionSwitch())
+    await exportPhoto()
+    await screen.findByText('JPEG pronto: DSC01985-Uno + Aurora 200.jpg')
+    expect(exportOptions().caption).toBe('UNO + AURORA 200 · 1970')
+  })
+
+  it('closes when another photo is opened, on that photo\'s camera framing', async () => {
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    fireEvent.click(gate('1:1'))
+    await waitFor(() => expect(lastCrop().width).toBe(300))
+    await openPhoto('DSC02000.ARW')
+    await screen.findByRole('listbox', { name: 'Pellicola dei look' })
+    expect(screen.queryByRole('radiogroup', { name: 'Formato' })).toBeNull()
+    expect(lastCrop()).toEqual(wideImage().crop)
+    expect(aspectOnScreen()).toBeCloseTo(4 / 3, 6)
+  })
+
+  it('opens on the choice stored on the device, and on the last choice when opened again', async () => {
+    localStorage.setItem(FRAME_KEY, JSON.stringify({ format: '2.39:1', bars: true, caption: false, size: 'full' }))
+    render(<Sala />)
+    await openPhoto()
+    await openMoviola()
+    expect(gate('2.39')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('switch', { name: 'Bande nere' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(gate('1:1'))
+    await closeMoviola()
+    await openMoviola()
+    expect(gate('1:1')).toHaveAttribute('aria-checked', 'true')
+    expect(JSON.parse(localStorage.getItem(FRAME_KEY)!)).toEqual({ format: '1:1', bars: true, caption: false, size: 'full' })
   })
 })

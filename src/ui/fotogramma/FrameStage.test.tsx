@@ -53,14 +53,39 @@ describe('FrameStage', () => {
     expect(screen.getByTestId('frame-stage').textContent).toBe('')
   })
 
-  it('renders the children alone without a layout', () => {
-    const { container } = render(
+  it('renders the children with no stage around them without a layout', () => {
+    render(
       <FrameStage layout={null} caption="TITOLO" maxHeight="44dvh">
         <div data-testid="photo" />
       </FrameStage>,
     )
     expect(screen.queryByTestId('frame-stage')).toBeNull()
-    expect(container.firstElementChild).toBe(screen.getByTestId('photo'))
     expect(screen.queryByText('TITOLO')).toBeNull()
+    // The wrappers stay, as boxes that do not lay anything out, so that the photo keeps its place in the tree.
+    const picture = screen.getByTestId('photo').parentElement!
+    const wrappers = [picture, picture.parentElement!, picture.parentElement!.parentElement!]
+    expect(wrappers.map((box) => box.style.display)).toEqual(['contents', 'contents', 'contents'])
+  })
+
+  it('keeps the same children mounted when the layout comes and goes', () => {
+    const { rerender } = render(
+      <FrameStage layout={null} caption={null} maxHeight="44dvh">
+        <div data-testid="photo" />
+      </FrameStage>,
+    )
+    const photo = screen.getByTestId('photo')
+    rerender(
+      <FrameStage layout={withCaption} caption="TITOLO" maxHeight="44dvh">
+        <div data-testid="photo" />
+      </FrameStage>,
+    )
+    expect(screen.getByTestId('photo')).toBe(photo)
+    expect(screen.getByTestId('frame-stage')).toBeInTheDocument()
+    rerender(
+      <FrameStage layout={null} caption={null} maxHeight="44dvh">
+        <div data-testid="photo" />
+      </FrameStage>,
+    )
+    expect(screen.getByTestId('photo')).toBe(photo)
   })
 })

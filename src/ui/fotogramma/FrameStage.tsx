@@ -7,11 +7,15 @@ import './fotogramma.css'
 
 const percent = (part: number, whole: number) => `${(part / whole) * 100}%`
 
+/** Wrappers that lay nothing out: the stage's boxes without a layout. */
+const NO_BOX: CSSProperties = { display: 'contents' }
+
 /**
  * The black stage of the file's shape, at most maxHeight (a CSS length) high and as wide as its container allows; the
  * children (the photo) fill the picture's rectangle; caption, when the layout has a place for it, is written there on
  * one line, sized in proportion to the stage as the export sizes it in the file and shrunk to the caption's width when
- * longer. Without a layout the children render alone.
+ * longer. Without a layout the children render as if alone; the wrappers stay, so that the children (the photo's
+ * canvas, which holds the renderer's context) are never mounted again when the layout comes or goes.
  */
 export function FrameStage({
   layout,
@@ -24,7 +28,15 @@ export function FrameStage({
   maxHeight: string
   children: ReactNode
 }) {
-  if (!layout) return <>{children}</>
+  if (!layout) {
+    return (
+      <div style={NO_BOX}>
+        <div style={NO_BOX}>
+          <div style={NO_BOX}>{children}</div>
+        </div>
+      </div>
+    )
+  }
   const { canvas, picture } = layout
   const aspect = canvas.width / canvas.height
   const place = caption ? layout.caption : null

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { NO_LOOK } from '../../data/lookRecipes'
 import type { RenderRecipe } from '../../domain/recipe/layer'
-import type { RawImage } from '../../engine/decode/decoder'
+import type { DecodedPhoto } from '../../engine/decode/decodePhoto'
 import { contextStub } from './canvas.testutil'
 import { DIP_MS, DRY_MS, PhotoStage } from './PhotoStage'
 import type { PhotoSession } from './usePhotoSession'
@@ -9,7 +9,7 @@ import type { PhotoSession } from './usePhotoSession'
 // Distinct recipes by identity: the stage compares them with ===.
 const recipe = (): RenderRecipe => ({ ...NO_LOOK.recipe })
 
-const preview = { crop: { left: 0, top: 0, width: 4, height: 3 } } as RawImage
+const preview = { crop: { left: 0, top: 0, width: 4, height: 3 } } as DecodedPhoto
 
 let calls: string[]
 let session: PhotoSession
@@ -149,7 +149,7 @@ describe('PhotoStage', () => {
   it('draws a new photo without a dip', () => {
     const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     calls = []
-    const another = { crop: { left: 0, top: 0, width: 3, height: 4 } } as RawImage
+    const another = { crop: { left: 0, top: 0, width: 3, height: 4 } } as DecodedPhoto
     rerender(<PhotoStage session={{ ...session, preview: another }} recipe={second} dipKey={key(second)} original={original} />)
     expect(calls).toEqual(['draw second'])
     expect(dips()).toHaveLength(0)
@@ -265,7 +265,7 @@ describe('PhotoStage in the moviola', () => {
   })
 
   it('reports the movement between pointer events with the photo\'s size until the pointer is lifted or cancelled', () => {
-    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect)
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ width: 300, height: 200 } as DOMRect)
     const onDrag = vi.fn()
     render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} pressDisabled onDrag={onDrag} />)
     const size = { width: 300, height: 200 }
@@ -281,6 +281,7 @@ describe('PhotoStage in the moviola', () => {
         [-3, 8, size],
       ])
     }
+    rect.mockRestore()
   })
 
   it('reports no movement without a press first', () => {
@@ -299,17 +300,27 @@ describe('PhotoStage in the moviola', () => {
     expect(frame().style.touchAction).toBe('none')
   })
 
-  it('draws again once per animation frame when the area changes, without a dip, and takes its shape', () => {
+  it('draws again at once, without a dip, when the area takes another shape, so no stretched picture shows', () => {
     const { rerender } = render(<PhotoStage session={session} recipe={first} dipKey={key(first)} original={original} />)
     calls = []
-    const wide = { left: 0, top: 1, width: 4, height: 2 }
     rerender(<PhotoStage session={{ ...session, area: { left: 0, top: 0, width: 4, height: 2 } }} recipe={first} dipKey={key(first)} original={original} />)
-    rerender(<PhotoStage session={{ ...session, area: wide }} recipe={first} dipKey={key(first)} original={original} />)
+    expect(calls).toEqual(['draw first'])
+    expect(dips()).toHaveLength(0)
+    expect(frame().style.getPropertyValue('--sala-aspect')).toBe('2')
+    act(() => vi.advanceTimersToNextFrame())
+    expect(calls).toEqual(['draw first'])
+  })
+
+  it('draws again once per animation frame when the area moves and keeps its shape', () => {
+    const area = (top: number) => ({ left: 0, top, width: 4, height: 2 })
+    const { rerender } = render(<PhotoStage session={{ ...session, area: area(0) }} recipe={first} dipKey={key(first)} original={original} />)
+    calls = []
+    rerender(<PhotoStage session={{ ...session, area: area(1) }} recipe={first} dipKey={key(first)} original={original} />)
+    rerender(<PhotoStage session={{ ...session, area: area(0) }} recipe={first} dipKey={key(first)} original={original} />)
     expect(calls).toEqual([])
     act(() => vi.advanceTimersToNextFrame())
     expect(calls).toEqual(['draw first'])
     expect(dips()).toHaveLength(0)
-    expect(frame().style.getPropertyValue('--sala-aspect')).toBe('2')
     act(() => vi.advanceTimersToNextFrame())
     expect(calls).toEqual(['draw first'])
   })

@@ -165,7 +165,7 @@ describe('useFrame', () => {
     // The kept share of the framing's height.
     const kept = result.current.layout!.source.height / preview.crop.height
     act(() => result.current.drag(0, size.height / 10, size))
-    expect(result.current.choice.offset).toBeCloseTo(-(2 / (1 - kept)) / 10, 9)
+    expect(result.current.choice.offset).toBeCloseTo(-((2 * kept) / (1 - kept)) / 10, 9)
     act(() => result.current.drag(0, -size.height / 10, size))
     expect(result.current.choice.offset).toBeCloseTo(0, 9)
     act(() => result.current.drag(0, size.height, size))

@@ -5,8 +5,13 @@
 // reloads offline through the service worker and finds the two buttons. When tools/local.json exists it goes on, still
 // offline: imports the real film profiles, the RNI CINEMA looks and the camera profile from their folders (read in
 // place, never copied), opens a sample photo in the sala, moves the strip to the first look, waits for it on the photo
-// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download. In the banco it moves
-// Esposizione, checks that the photo changed, saves screenshots of the banco (banco.png, and banco-bande.png with the
+// and for its frame, saves a screenshot of the sala and receives the exported JPEG as a download through the
+// moviola ("Esporta" opens it, its own "Esporta" exports, "Torna alla sala" goes back; every export below goes the same
+// way). In the moviola ("fotogramma") it takes moviola.png, chooses 2.39 with bars and caption (the stage keeps the
+// photo's shape, the picture is 2.39, the caption sits in the lower bar; moviola-bande.png), exports it (" 2.39.jpg",
+// the framing's size, black top rows), exports "Social" without bars (long edge 2048), reloads and finds 2.39 still
+// chosen, checks the controls on a 360 px screen (moviola-360.png) and goes back to the neutral choice. In the banco it
+// moves Esposizione, checks that the photo changed, saves screenshots of the banco (banco.png, and banco-bande.png with the
 // Bande section open), saves the edit as a new look, finds it on the strip and deletes it again through the save
 // sheet, leaving neither the look nor a draft behind. On the shelf it adds two made-up families of copies of an imported
 // look, checks that the reel sheet leaves them out, opens the shelf (screenshot scaffale.png), puts a stock on the
@@ -254,7 +259,7 @@ async function main() {
   const foreign = new Set()
   const real = realFiles()
   const phone = real ? phoneFiles() : null
-  const expected = real ? 10 + (phone ? 1 : 0) : 3
+  const expected = real ? 11 + (phone ? 1 : 0) : 3
   try {
     await mkdir(SHOTS, { recursive: true })
     preview = await startPreview()
@@ -283,6 +288,24 @@ async function main() {
     const openButton = page.getByRole('button', { name: 'Apri una foto', exact: true })
     const exportButton = page.getByRole('button', { name: 'Esporta', exact: true })
     const libraryButton = page.getByRole('button', { name: 'Libreria', exact: true })
+    const gates = page.getByRole('radiogroup', { name: 'Formato' })
+    /** Opens the moviola with the bottom bar's "Esporta"; in it, exportButton is the moviola's own "Esporta". */
+    const openMoviola = async () => {
+      await exportButton.click()
+      await gates.waitFor({ state: 'visible' })
+    }
+    /** Goes back from the moviola to the sala, whose strip shows again. */
+    const closeMoviola = async () => {
+      await page.getByRole('button', { name: 'Torna alla sala', exact: true }).click()
+      await gates.waitFor({ state: 'detached' })
+      await page.getByRole('listbox', { name: 'Pellicola dei look' }).waitFor({ state: 'visible' })
+    }
+    /** Exports the open photo through the moviola (opened unless it is open) and resolves the download. */
+    const exportThroughMoviola = async () => {
+      if (!(await gates.count())) await openMoviola()
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+      return download
+    }
     // Before a photo is open: the dark screen that opens one, and "Libreria" where "Esporta" will be.
     const buttonsShown = async () => {
       await openButton.waitFor({ state: 'visible' })
@@ -387,7 +410,7 @@ async function main() {
         const sala = join(SHOTS, 'sala.png')
         await page.screenshot({ path: sala })
         shots.push(sala)
-        const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+        const download = await exportThroughMoviola()
         const file = join(SHOTS, download.suggestedFilename())
         await download.saveAs(file)
         shots.push(file)
@@ -395,8 +418,183 @@ async function main() {
         const size = jpegSize(await readFile(file))
         check([...size].sort().join('x') === [...FULL_SIZE].sort().join('x'), `the JPEG is ${size.join('x')}, not the full-size framing`)
         await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+        check(await exportButton.isEnabled(), "the moviola's Esporta stays disabled after the export")
+        await closeMoviola()
         await page.getByRole('button', { name: "Apri un'altra foto", exact: true }).waitFor({ state: 'visible' })
         check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
+      })
+
+      await step('fotogramma', async () => {
+        const name = real.sample.split(/[\\/]/).pop()
+        const stem = name.replace(/\.[^.]*$/, '')
+        const strip = page.getByRole('listbox', { name: 'Pellicola dei look' })
+        const card = page.getByRole('region', { name: 'Scheda del look' })
+        const title = (await card.getByRole('heading', { level: 2 }).textContent()) ?? ''
+        const gate = (label) => gates.getByRole('radio', { name: label, exact: true })
+        const toggle = (label) => page.getByRole('switch', { name: label, exact: true })
+        const size = (label) => page.getByRole('radiogroup', { name: 'Dimensione' }).getByRole('radio', { name: label, exact: true })
+        /** Turns a switch to on (true) or off (false) when it is not so already. */
+        const turn = async (label, on) => {
+          if ((await toggle(label).getAttribute('aria-checked')) !== String(on)) await toggle(label).click()
+          check((await toggle(label).getAttribute('aria-checked')) === String(on), `"${label}" did not turn ${on ? 'on' : 'off'}`)
+        }
+        /** The boxes of the stage, the picture in it and the caption, in CSS pixels. */
+        const boxes = () =>
+          page.evaluate(() => {
+            const box = (selector) => {
+              const r = document.querySelector(selector)?.getBoundingClientRect()
+              return r ? { left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height } : null
+            }
+            const text = document.querySelector('.frame-caption span')
+            return { stage: box('[data-testid="frame-stage"]'), picture: box('.frame-picture'), caption: box('.frame-caption span'), text: text?.textContent ?? null }
+          })
+        /** The exported JPEG decoded in the page: the brightest value in its top tenth and in its middle two fifths
+         *  (a dark photo can have a black row anywhere, not a black band that wide). */
+        const rows = (bytes) =>
+          page.evaluate(async (base64) => {
+            const binary = atob(base64)
+            const data = new Uint8Array(binary.length)
+            for (let i = 0; i < binary.length; i++) data[i] = binary.charCodeAt(i)
+            const bitmap = await createImageBitmap(new Blob([data], { type: 'image/jpeg' }))
+            const w = 688
+            const h = Math.round((bitmap.height * w) / bitmap.width)
+            const context = new OffscreenCanvas(w, h).getContext('2d')
+            context.drawImage(bitmap, 0, 0, w, h)
+            const pixels = context.getImageData(0, 0, w, h).data
+            const brightest = (y) => {
+              let most = 0
+              for (let x = 0; x < w; x++) most = Math.max(most, pixels[(y * w + x) * 4], pixels[(y * w + x) * 4 + 1], pixels[(y * w + x) * 4 + 2])
+              return most
+            }
+            let top = 0
+            for (let y = 0; y < Math.floor(h / 10); y++) top = Math.max(top, brightest(y))
+            let middle = 0
+            for (let y = Math.floor(h * 0.3); y < Math.ceil(h * 0.7); y++) middle = Math.max(middle, brightest(y))
+            return { top, middle }
+          }, bytes.toString('base64'))
+        const settle = () => page.waitForTimeout(400)
+        try {
+          await openMoviola()
+          check(!(await strip.count()) && !(await card.count()), 'the strip or the card still shows in the moviola')
+          await settle()
+          const plainShot = join(SHOTS, 'moviola.png')
+          await page.screenshot({ path: plainShot })
+          shots.push(plainShot)
+
+          await gate('2.39').click()
+          await turn('Bande nere', true)
+          await turn('Didascalia', true)
+          await settle()
+          const shown = await boxes()
+          check(shown.stage && shown.picture, 'the stage or its picture is missing')
+          const framing = FULL_SIZE[0] / FULL_SIZE[1]
+          const stageRatio = shown.stage.width / shown.stage.height
+          const pictureRatio = shown.picture.width / shown.picture.height
+          check(Math.abs(stageRatio / framing - 1) < 0.01, `the stage is ${stageRatio.toFixed(3)} wide for 1 high, not the photo's ${framing.toFixed(3)}`)
+          check(Math.abs(pictureRatio / 2.39 - 1) < 0.01, `the picture is ${pictureRatio.toFixed(3)} wide for 1 high, not 2.39`)
+          check(shown.picture.top - shown.stage.top > 1 && shown.stage.bottom - shown.picture.bottom > 1, 'no bars above and below the picture')
+          check(Math.abs(shown.picture.top - shown.stage.top - (shown.stage.bottom - shown.picture.bottom)) <= 2, 'the bars differ')
+          check(shown.caption !== null && (await page.locator('.frame-caption span').isVisible()), 'the caption is not shown')
+          check(shown.text?.startsWith(title.toUpperCase()), 'the caption does not read the look\'s title')
+          const middle = (shown.caption.top + shown.caption.bottom) / 2
+          check(middle > shown.picture.bottom && middle < shown.stage.bottom, 'the caption is not in the lower bar')
+          check(shown.caption.left >= shown.stage.left && shown.caption.right <= shown.stage.right, 'the caption leaves the stage')
+          const barsShot = join(SHOTS, 'moviola-bande.png')
+          await page.screenshot({ path: barsShot })
+          shots.push(barsShot)
+
+          const framed = await exportThroughMoviola()
+          const framedFile = join(SHOTS, 'moviola-esportata.jpg')
+          await framed.saveAs(framedFile)
+          shots.push(framedFile)
+          check(framed.suggestedFilename().startsWith(stem + '-') && framed.suggestedFilename().endsWith(' 2.39.jpg'), `file name ${framed.suggestedFilename()}`)
+          const framedBytes = await readFile(framedFile)
+          const framedSize = jpegSize(framedBytes)
+          check(framedSize.join('x') === FULL_SIZE.join('x'), `the JPEG with bars is ${framedSize.join('x')}, not the framing's ${FULL_SIZE.join('x')}`)
+          const decoded = await rows(framedBytes)
+          check(decoded.top <= 8, `the top rows are not black (brightest ${decoded.top})`)
+          check(decoded.middle > 16, `the middle of the picture is black (brightest ${decoded.middle})`)
+          await page.getByText(`JPEG pronto: ${framed.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+          check(await gates.isVisible(), 'the moviola closed after the export')
+          check(await page.locator('[data-testid="frame-stage"]').isVisible(), 'the stage did not come back after the export')
+
+          await size('Social').click()
+          await turn('Bande nere', false)
+          const social = await exportThroughMoviola()
+          const socialFile = join(SHOTS, 'moviola-social.jpg')
+          await social.saveAs(socialFile)
+          shots.push(socialFile)
+          const socialSize = jpegSize(await readFile(socialFile))
+          check(Math.max(...socialSize) === 2048, `the Social JPEG is ${socialSize.join('x')}, its long edge not 2048`)
+          await page.getByText(`JPEG pronto: ${social.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+
+          // The choice is remembered on the device.
+          await page.reload()
+          await page.getByLabel('Foto da aprire').setInputFiles(real.sample)
+          await strip.waitFor({ state: 'visible', timeout: 60_000 })
+          // Back on the first look, so that the caption can be switched (and is switched off again below).
+          await strip.focus()
+          await page.keyboard.press('ArrowRight')
+          await page.waitForFunction(() => {
+            const heading = document.querySelector('section[aria-label="Scheda del look"] h2')
+            return heading !== null && heading.textContent !== 'Originale'
+          })
+          await page.locator('[role="img"][aria-busy="false"]').waitFor({ state: 'attached' })
+          await openMoviola()
+          check((await gate('2.39').getAttribute('aria-checked')) === 'true', '"2.39" is not chosen after a reload')
+          check((await toggle('Didascalia').getAttribute('aria-checked')) === 'true', '"Didascalia" is not on after a reload')
+          check((await size('Social').getAttribute('aria-checked')) === 'true', '"Social" is not chosen after a reload')
+
+          // On a 360 px screen every control is on the screen, uncovered, and the rows do not overlap.
+          await page.setViewportSize({ width: 360, height: 760 })
+          await turn('Bande nere', true)
+          await settle()
+          const narrow = await page.evaluate(() => {
+            const all = [
+              ...document.querySelectorAll('.moviola-gate, .moviola-switch, .moviola-size, .moviola-position input, .moviola-export, .moviola-top button'),
+            ]
+            const width = document.documentElement.clientWidth
+            const height = window.innerHeight
+            const problems = []
+            for (const el of all) {
+              el.scrollIntoView({ block: 'nearest' })
+              const r = el.getBoundingClientRect()
+              const what = el.getAttribute('aria-label') || el.textContent.trim() || el.className
+              if (r.left < 0 || r.right > width || r.top < 0 || r.bottom > height) problems.push(`${what} leaves the screen`)
+              const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)
+              if (!hit || !(el === hit || el.contains(hit))) problems.push(`${what} is covered`)
+              if (el.scrollWidth > el.clientWidth + 1) problems.push(`${what} is cut`)
+            }
+            for (const name of document.querySelectorAll('.moviola-gate-name')) {
+              if (name.scrollWidth > name.clientWidth + 1) problems.push(`${name.textContent} is cut`)
+            }
+            const rows = (selector) => [...document.querySelectorAll(selector)].map((el) => el.getBoundingClientRect())
+            for (const row of [rows('.moviola-gate'), rows('.moviola-size')]) {
+              row.forEach((r, i) => {
+                if (i > 0 && r.left < row[i - 1].right - 0.5) problems.push('two buttons of a row overlap')
+              })
+            }
+            return { problems, overflow: document.documentElement.scrollWidth - width }
+          })
+          check(narrow.overflow <= 0, `the moviola is ${narrow.overflow} px wider than a 360 px screen`)
+          check(narrow.problems.length === 0, `at 360 px: ${narrow.problems.join('; ')}`)
+          const narrowShot = join(SHOTS, 'moviola-360.png')
+          await page.screenshot({ path: narrowShot })
+          shots.push(narrowShot)
+          await page.setViewportSize({ width: 412, height: 892 })
+
+          // Back to the neutral choice, so that the exports of the steps after this one keep the camera's framing.
+          await gate('Originale').click()
+          await size('Piena').click()
+          await turn('Bande nere', false)
+          await turn('Didascalia', false)
+          await closeMoviola()
+          check(await strip.isVisible(), 'the strip is not back in the sala')
+          check(await card.isVisible(), 'the card is not back in the sala')
+        } finally {
+          await page.setViewportSize({ width: 412, height: 892 }).catch(() => {})
+          await page.evaluate(() => localStorage.removeItem('rawcinema.frame')).catch(() => {})
+        }
       })
 
       // The photo that is open is a developed one or a DNG's preview from here to the end of the next two steps: the
@@ -422,13 +620,16 @@ async function main() {
       }
       /** Exports the open photo; returns the saved file, the name the browser suggested and the milliseconds taken. */
       const exportOpen = async (saveAs) => {
+        await openMoviola()
         const started = Date.now()
-        const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+        const download = await exportThroughMoviola()
         const file = join(SHOTS, saveAs)
         await download.saveAs(file)
         shots.push(file)
         const ms = Date.now() - started
         await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+        check(await exportButton.isEnabled(), "the moviola's Esporta stays disabled after the export")
+        await closeMoviola()
         check(await exportButton.isEnabled(), 'Esporta stays disabled after the export')
         return { file, name: download.suggestedFilename(), ms }
       }
@@ -754,7 +955,7 @@ async function main() {
           check(await photoIs(alone, false), 'the photo did not change with Intensità pellicola back at 100')
 
           const name = real.sample.split(/[\\/]/).pop()
-          const [download] = await Promise.all([page.waitForEvent('download', { timeout: EXPORT_TIMEOUT }), exportButton.click()])
+          const download = await exportThroughMoviola()
           const file = join(SHOTS, download.suggestedFilename())
           await download.saveAs(file)
           shots.push(file)
@@ -766,6 +967,7 @@ async function main() {
           const size = jpegSize(await readFile(file))
           check([...size].sort().join('x') === [...FULL_SIZE].sort().join('x'), `the JPEG is ${size.join('x')}, not the full-size framing`)
           await page.getByText(`JPEG pronto: ${download.suggestedFilename()}`).waitFor({ state: 'visible', timeout: 60_000 })
+          await closeMoviola()
 
           // The chip's button takes the stock off: the look alone, Intensità again.
           await page.getByRole('button', { name: 'Togli la pellicola sopra', exact: true }).click()

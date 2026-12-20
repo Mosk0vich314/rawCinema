@@ -161,9 +161,10 @@ export function useFrame(image: FrameImage | null, hasCaption: boolean, photoKey
     [apply],
   )
 
-  // A movement of the photo by its whole displayed length along the cut axis moves the offset by 2 / (1 - kept), the
-  // kept share of the framing along that axis. Moving the finger down (or right) shows more of the photo above (or
-  // to the left): the offset goes down.
+  // The stage shows only the kept area: a movement by its whole displayed length along the cut axis moves the cut by
+  // that length, the kept share of the framing (kept), so the offset moves by 2 * kept / (1 - kept) and the picture
+  // follows the finger. Moving the finger down (or right) shows more of the photo above (or to the left): the offset
+  // goes down.
   const drag = useCallback(
     (dx: number, dy: number, size: { width: number; height: number }): void => {
       const { image: shown, hasCaption: captioned } = latest.current
@@ -173,7 +174,7 @@ export function useFrame(image: FrameImage | null, hasCaption: boolean, photoKey
       if (!cut) return
       const [delta, length] = cut.axis === 'x' ? [dx, size.width] : [dy, size.height]
       if (delta === 0 || !(length > 0)) return
-      const offset = clampOffset(before.offset - ((delta / length) * 2) / (1 - cut.kept))
+      const offset = clampOffset(before.offset - ((delta / length) * 2 * cut.kept) / (1 - cut.kept))
       if (offset !== before.offset) apply({ ...before, offset })
     },
     [apply],

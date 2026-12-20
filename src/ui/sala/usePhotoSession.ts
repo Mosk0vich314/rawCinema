@@ -67,7 +67,7 @@ interface WhiteBalanceBasis {
 export interface PhotoSession {
   photo: Photo | null
   /** The half-size decode on screen; null before a photo and while an export runs. */
-  preview: RawImage | null
+  preview: DecodedPhoto | null
   busy: 'open' | 'export' | null
   progress: number
   error: string | null
@@ -171,7 +171,7 @@ export function usePhotoSession(): PhotoSession {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const rendererRef = useRef<Renderer | null>(null)
   /** The half-size image on screen; null while the full-size export runs. */
-  const previewRef = useRef<RawImage | null>(null)
+  const previewRef = useRef<DecodedPhoto | null>(null)
   const restoredRef = useRef<() => void>(() => {})
   /** The open photo's camera profile and neutral; null when it has no camera profile. */
   const basisRef = useRef<WhiteBalanceBasis | null>(null)
@@ -182,7 +182,7 @@ export function usePhotoSession(): PhotoSession {
   const areaRef = useRef<Crop | null>(null)
   const [area, setAreaState] = useState<Crop | null>(null)
   const [photo, setPhoto] = useState<Photo | null>(null)
-  const [preview, setPreview] = useState<RawImage | null>(null)
+  const [preview, setPreview] = useState<DecodedPhoto | null>(null)
   const [busy, setBusy] = useState<'open' | 'export' | null>(null)
   const [progress, setProgress] = useState(0)
   const [error, setError] = useState<string | null>(null)
